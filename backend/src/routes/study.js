@@ -895,15 +895,33 @@ router.get('/export/:experiment', authenticate, requireRole('admin'), async (req
     if (!experimentConfig) {
       return res.status(400).json({ error: { message: 'Invalid experiment for this study' } });
     }
-    const columns = experimentConfig.exportColumns;
+    // Optional alternate layout (?view=games etc.) from the experiment config.
+    // A view supplies its own columns and may expand one participant row into
+    // many CSV rows (e.g., one row per game). Default: exportColumns, 1:1.
+    const view = (req.query.view || '').trim() || null;
+    let columns = experimentConfig.exportColumns;
+    let expand = (d) => [d];
+    if (view) {
+      const viewConfig = experimentConfig.exportViews?.[view];
+      if (!viewConfig) {
+        return res.status(400).json({ error: { message: 'Invalid export view for this experiment' } });
+      }
+      columns = viewConfig.columns;
+      if (viewConfig.expand) expand = viewConfig.expand;
+    }
     if (!columns) {
       return res.status(500).json({ error: { message: 'Export columns not defined for this experiment' } });
     }
 
     // Single pooled query — connection is returned to the pool as soon as the
     // query completes, before any bytes are written to the response.
+    // participant_seq numbers participants by assignment order; assignments are
+    // never deleted, so the numbering is stable across exports (used by studies
+    // whose export layout needs a numeric participant ID).
     const result = await db.query(
-      `SELECT p.participant_code, a.condition, a.assigned_at, a.completed_at, r.payload
+      `SELECT p.participant_code, a.condition, a.assigned_at, a.completed_at,
+              p.demographics, r.payload,
+              (ROW_NUMBER() OVER (ORDER BY a.assigned_at ASC, p.participant_code ASC))::int AS participant_seq
        FROM study_responses r
        JOIN study_assignments a ON a.id = r.assignment_id
        JOIN study_participants p ON p.id = a.participant_id
@@ -918,11 +936,16 @@ router.get('/export/:experiment', authenticate, requireRole('admin'), async (req
       logger.warn({ rows: result.rows.length, study_id: study.id, experiment }, 'study export over 50k rows');
     }
 
+    const filename = view
+      ? `${study.slug}_${experiment}_${view}.csv`
+      : `${study.slug}_${experiment}_responses.csv`;
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename=${study.slug}_${experiment}_responses.csv`);
+    res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
     res.write(csvRow(columns.map(c => c[0])));
     for (const row of result.rows) {
-      res.write(csvRow(columns.map(c => c[1](row))));
+      for (const item of expand(row)) {
+        res.write(csvRow(columns.map(c => c[1](item))));
+      }
     }
     res.end();
   } catch (error) {

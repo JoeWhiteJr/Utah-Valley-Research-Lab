@@ -8,6 +8,7 @@ const EXPERIMENT_PATH = {
   treasure_hunt: '/study-games/experiment1/index.html',
   career_choice: '/study-games/experiment2/index.html',
   pattern_memory: '/study-games/experiment3/index.html',
+  iterated_pd: '/study-games/prisoners-dilemma/index.html',
 }
 
 // Treasure Hunt is a rapid-clicking task; touchscreens haven't been validated.

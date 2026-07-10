@@ -6,9 +6,11 @@
 // owns experiment definitions because each one is unique psychology code.
 
 const effortJustification = require('./effort-justification');
+const prisonersDilemma = require('./prisoners-dilemma');
 
 const STUDIES = Object.freeze({
   [effortJustification.slug]: effortJustification,
+  [prisonersDilemma.slug]: prisonersDilemma,
 });
 
 function getStudyConfig(slug) {

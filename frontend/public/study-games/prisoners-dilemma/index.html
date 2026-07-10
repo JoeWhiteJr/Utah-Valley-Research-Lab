@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision-Making Study</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background: #f8fafc;
+    color: #1e293b;
+    line-height: 1.55;
+    min-height: 100vh;
+  }
+  #app { max-width: 720px; margin: 0 auto; padding: 24px 16px 48px; }
+  .card {
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    padding: 28px;
+    margin-top: 16px;
+  }
+  h1 { font-size: 1.4rem; margin-bottom: 12px; }
+  h2 { font-size: 1.15rem; margin-bottom: 10px; }
+  p { margin-bottom: 12px; }
+  .muted { color: #64748b; font-size: 0.9rem; }
+  .btn {
+    display: inline-block;
+    font: inherit;
+    font-weight: 600;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 22px;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.05s;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: #2563eb; color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-choice {
+    flex: 1;
+    padding: 18px 12px;
+    font-size: 1.02rem;
+    border: 2px solid #cbd5e1;
+    background: #fff;
+    color: #1e293b;
+  }
+  .btn-choice:hover:not(:disabled) { border-color: #2563eb; background: #eff6ff; }
+  .btn-choice:disabled { opacity: 0.55; cursor: default; }
+  .btn-choice .sub { display: block; font-weight: 400; font-size: 0.8rem; color: #64748b; margin-top: 4px; }
+  .choices { display: flex; gap: 14px; margin: 18px 0 6px; }
+  table.payoff { border-collapse: collapse; margin: 14px auto; font-size: 0.88rem; }
+  table.payoff th, table.payoff td { border: 1px solid #cbd5e1; padding: 8px 12px; text-align: center; }
+  table.payoff th { background: #f1f5f9; font-weight: 600; }
+  .scoreboard {
+    display: flex; justify-content: space-between; align-items: center;
+    background: #f1f5f9; border-radius: 10px; padding: 10px 16px; margin-bottom: 14px;
+    font-size: 0.9rem;
+  }
+  .scoreboard strong { font-size: 1.05rem; }
+  .round-label { font-weight: 600; color: #475569; }
+  .result {
+    border-radius: 10px; padding: 14px 16px; margin-top: 14px;
+    background: #f8fafc; border: 1px solid #e2e8f0; text-align: center;
+  }
+  .result .actions-line { font-weight: 600; margin-bottom: 4px; }
+  .coop { color: #059669; }
+  .betray { color: #dc2626; }
+  .history { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 14px; }
+  .history .dot {
+    width: 22px; height: 22px; border-radius: 6px; font-size: 0.7rem;
+    display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff;
+  }
+  .dot.c { background: #10b981; }
+  .dot.b { background: #ef4444; }
+  .progress-outer { background: #e2e8f0; border-radius: 999px; height: 10px; margin: 14px 0; overflow: hidden; }
+  .progress-inner { background: #2563eb; height: 100%; border-radius: 999px; transition: width 0.4s; }
+  .overlay {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10;
+  }
+  .modal { background: #fff; border-radius: 14px; padding: 28px; max-width: 440px; width: 100%; text-align: center; }
+  .center { text-align: center; }
+  .severity {
+    border-left: 4px solid #2563eb; background: #eff6ff;
+    padding: 12px 16px; border-radius: 0 10px 10px 0; margin: 14px 0;
+  }
+  .severity.high { border-color: #dc2626; background: #fef2f2; }
+  .error-box { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 10px; padding: 14px 16px; }
+</style>
+</head>
+<body>
+<!--
+  Game-rule constants. MUST mirror backend/src/research-studies/prisoners-dilemma.js
+  (`rules`). A backend test parses this JSON block and asserts parity, so edit
+  both together. Encoding: '0' = cooperate (stay silent), '1' = betray (testify).
+  Payoffs are prison years per round — LOWER IS BETTER.
+-->
+<script id="pd-config" type="application/json">
+{
+  "TRAINING_ROUNDS": 8,
+  "EXTINCTION_ROUNDS": 30,
+  "TRAINING_GAMES": { "High": 25, "Low": 6 },
+  "PAYOFFS": { "00": [1, 1], "01": [3, 0], "10": [0, 3], "11": [2, 2] },
+  "SCHEDULES": {
+    "Cooperate":   { "pattern": "00000000", "strategy": "always_cooperate" },
+    "Alternating": { "pattern": "01010101", "strategy": "alternating" },
+    "Static":      { "pattern": "00001111", "strategy": "custom" }
+  },
+  "EXTINCTION_STRATEGY": "always_defect"
+}
+</script>
+
+<div id="app"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var CFG = JSON.parse(document.getElementById('pd-config').textContent);
+  var params = new URLSearchParams(window.location.search);
+  var PID = params.get('pid') || null;
+  var COND = params.get('cond') || null;
+  var app = document.getElementById('app');
+
+  // How long the round outcome stays on screen before the next round begins.
+  // ?fast=1 shortens it for automated E2E runs; participants can't reach it —
+  // GameFrame builds the iframe src with only pid + cond.
+  var RESULT_DISPLAY_MS = params.get('fast') ? 50 : 1400;
+  var SCHEMA_VERSION = 1;
+
+  function parseCondition(cond) {
+    var m = /^(Low|High) \d+% (Cooperate|Alternating|Static)$/.exec(cond || '');
+    if (!m) return null;
+    return { stakes: m[1], schedule: m[2] };
+  }
+
+  var parsed = parseCondition(COND);
+  if (!PID || !parsed) {
+    app.innerHTML =
+      '<div class="card"><div class="error-box">This task could not start because the ' +
+      'session information is missing or invalid. Please return to the study page and ' +
+      'start again.</div></div>';
+    return;
+  }
+
+  var STAKES = parsed.stakes;               // 'Low' | 'High'
+  var SCHEDULE = parsed.schedule;           // 'Cooperate' | 'Alternating' | 'Static'
+  var TRAINING_GAMES = CFG.TRAINING_GAMES[STAKES];
+  var TOTAL_GAMES = TRAINING_GAMES + 1;     // + extinction game
+  var STORAGE_KEY = 'uvrl_pd_state_' + PID;
+
+  // ---------------------------------------------------------------- state --
+  // One session = TOTAL_GAMES games. games[] accumulates completed games in
+  // the exact shape the backend export expects. `current` is the in-flight
+  // game. Persisted to localStorage after every round so refresh resumes.
+  var state = loadState() || {
+    screen: 'intro',            // intro | game | done
+    started_at: new Date().toISOString(),
+    games: [],
+    current: null,
+    totals: { player: 0, computer: 0 },
+  };
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      var s = JSON.parse(raw);
+      // A finished session must not restart the game loop on revisit.
+      if (s && s.screen === 'done') s.screen = 'done';
+      return s;
+    } catch (e) { return null; }
+  }
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  }
+
+  function isExtinction(gameNumber) { return gameNumber === TOTAL_GAMES; }
+  function roundsFor(gameNumber) {
+    return isExtinction(gameNumber) ? CFG.EXTINCTION_ROUNDS : CFG.TRAINING_ROUNDS;
+  }
+  function computerMove(gameNumber, roundIndex) {
+    if (isExtinction(gameNumber)) return '1';
+    return CFG.SCHEDULES[SCHEDULE].pattern.charAt(roundIndex);
+  }
+  function strategyLabel(gameNumber) {
+    return isExtinction(gameNumber) ? CFG.EXTINCTION_STRATEGY : CFG.SCHEDULES[SCHEDULE].strategy;
+  }
+
+  function newGame(gameNumber) {
+    return {
+      game_number: gameNumber,
+      computer_strategy: strategyLabel(gameNumber),
+      player_actions: '',
+      computer_actions: '',
+      player_score: 0,
+      computer_score: 0,
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      duration_seconds: 0,
+    };
+  }
+
+  // ------------------------------------------------------------- network --
+  function postParent(msg) {
+    try { window.parent.postMessage(msg, '*'); } catch (e) { /* ignore */ }
+  }
+  function postSaveStatus(status) {
+    postParent({ type: 'study_save', status: status, participant_code: PID });
+  }
+
+  function buildPayload(isFinal) {
+    return {
+      schema_version: SCHEMA_VERSION,
+      condition: COND,
+      stakes: STAKES,
+      schedule: SCHEDULE,
+      total_games: TOTAL_GAMES,
+      games: state.games,
+      totals: { player_score: state.totals.player, computer_score: state.totals.computer },
+      started_at: state.started_at,
+      ended_at: isFinal ? new Date().toISOString() : null,
+      last_snapshot: !isFinal,
+    };
+  }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  // Fire-and-forget between games; failures don't block play.
+  function sendSnapshot() {
+    postJson('/api/study/snapshot', { participant_code: PID, payload: buildPayload(false) })
+      .catch(function () { /* snapshots are best-effort */ });
+  }
+
+  var completed = false;
+  function sendFinal(onDone) {
+    postSaveStatus('saving');
+    postJson('/api/study/save', { participant_code: PID, payload: buildPayload(true) })
+      .then(function (r) {
+        if (r && r.ok) {
+          postSaveStatus('saved');
+          if (!completed) {
+            completed = true;
+            try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+            postParent({ type: 'study_complete', participant_code: PID });
+          }
+          onDone(true);
+        } else {
+          postSaveStatus('error');
+          onDone(false);
+        }
+      })
+      .catch(function () {
+        postSaveStatus('error');
+        onDone(false);
+      });
+  }
+
+  // ------------------------------------------------------------------ ui --
+  function h(html) { app.innerHTML = html; }
+
+  // Stakes manipulation: identical payoff numbers, different severity framing.
+  // NOTE: this copy is a faithful reconstruction of the Study 3 scenario
+  // (corporate financial misconduct, partner executive "Chris") — the original
+  // Django copy is not in our archive. Have Miller/Sam confirm wording before
+  // launch; it lives only here.
+  function scenarioCopy() {
+    if (STAKES === 'High') {
+      return (
+        '<div class="severity high"><strong>The situation is serious.</strong> The scheme ' +
+        'involved tens of millions of dollars and is now a national news story. Convictions ' +
+        'carry <strong>years in federal prison</strong>, and careers in the industry are ' +
+        'over for anyone found responsible.</div>'
+      );
+    }
+    return (
+      '<div class="severity"><strong>The situation is minor.</strong> The irregularities ' +
+      'involve small sums, and the matter is being handled quietly. Penalties are measured ' +
+      'in <strong>months, not years</strong>, and careers will likely recover.</div>'
+    );
+  }
+
+  function payoffTable() {
+    return (
+      '<table class="payoff">' +
+      '<tr><th></th><th>Chris stays silent</th><th>Chris testifies</th></tr>' +
+      '<tr><th>You stay silent</th><td>You: 1 &nbsp;·&nbsp; Chris: 1</td><td>You: 3 &nbsp;·&nbsp; Chris: 0</td></tr>' +
+      '<tr><th>You testify</th><td>You: 0 &nbsp;·&nbsp; Chris: 3</td><td>You: 2 &nbsp;·&nbsp; Chris: 2</td></tr>' +
+      '</table>'
+    );
+  }
+
+  function renderIntro() {
+    h(
+      '<div class="card">' +
+      '<h1>The Investigation</h1>' +
+      '<p>Imagine you are an executive at a large company. You and a fellow executive, ' +
+      '<strong>Chris</strong>, have been implicated together in a case of financial ' +
+      'misconduct at the firm.</p>' +
+      scenarioCopy() +
+      '<p>Investigators interview you and Chris <strong>separately</strong>, over and over. ' +
+      'In each interview round you have two options: <strong>stay silent</strong> (protect ' +
+      'Chris) or <strong>testify</strong> (blame Chris).</p>' +
+      '<p>The outcome of each round depends on what you <em>both</em> choose. Penalties are ' +
+      'measured in <strong>years of sentence</strong> — <strong>lower is better</strong>:</p>' +
+      payoffTable() +
+      '<p class="muted">You will play a series of games against Chris, each made up of ' +
+      'several rounds. Your sentence adds up across all rounds — try to keep your total as ' +
+      'low as you can. Chris makes real choices too, and you will see them after each round.</p>' +
+      '<div class="center" style="margin-top:20px">' +
+      '<button class="btn btn-primary" id="start-btn">Begin</button>' +
+      '</div></div>'
+    );
+    document.getElementById('start-btn').onclick = function () {
+      state.screen = 'game';
+      if (!state.current) state.current = newGame(1);
+      saveState();
+      renderGame();
+    };
+  }
+
+  function historyDots(actions, who) {
+    var out = '';
+    for (var i = 0; i < actions.length; i++) {
+      var c = actions.charAt(i) === '0';
+      out += '<span class="dot ' + (c ? 'c' : 'b') + '" title="' + who + ' round ' + (i + 1) +
+             '">' + (c ? 'S' : 'T') + '</span>';
+    }
+    return out;
+  }
+
+  function renderGame(resultHtml) {
+    var g = state.current;
+    var rounds = roundsFor(g.game_number);
+    var roundNum = g.player_actions.length + 1;
+    h(
+      '<div class="scoreboard">' +
+      '<span>Game <strong>' + g.game_number + '</strong> of ' + TOTAL_GAMES + '</span>' +
+      '<span class="round-label">Round ' + Math.min(roundNum, rounds) + ' of ' + rounds + '</span>' +
+      '<span>Your total: <strong>' + (state.totals.player + g.player_score) + '</strong> yrs</span>' +
+      '</div>' +
+      '<div class="card">' +
+      '<h2>What do you do?</h2>' +
+      '<p class="muted">Chris is being interviewed in another room. Years are added based on ' +
+      'what you both choose — lower is better.</p>' +
+      '<div class="choices">' +
+      '<button class="btn btn-choice" id="choice-c">Stay Silent<span class="sub">cooperate with Chris</span></button>' +
+      '<button class="btn btn-choice" id="choice-b">Testify<span class="sub">blame Chris</span></button>' +
+      '</div>' +
+      (resultHtml || '') +
+      payoffTable() +
+      '<p class="muted center" style="margin-bottom:6px">This game so far</p>' +
+      '<div class="history">' + historyDots(g.player_actions, 'You') + '</div>' +
+      '<div class="history">' + historyDots(g.computer_actions, 'Chris') + '</div>' +
+      '<p class="muted" style="margin-top:6px">Top row: you · Bottom row: Chris · ' +
+      '<span class="coop">S = stayed silent</span>, <span class="betray">T = testified</span></p>' +
+      '</div>'
+    );
+    document.getElementById('choice-c').onclick = function () { playRound('0'); };
+    document.getElementById('choice-b').onclick = function () { playRound('1'); };
+  }
+
+  function playRound(playerAction) {
+    var g = state.current;
+    var roundIndex = g.player_actions.length;
+    var compAction = computerMove(g.game_number, roundIndex);
+    var payoff = CFG.PAYOFFS[playerAction + compAction];
+
+    g.player_actions += playerAction;
+    g.computer_actions += compAction;
+    g.player_score += payoff[0];
+    g.computer_score += payoff[1];
+    saveState();
+
+    var playerCoop = playerAction === '0';
+    var compCoop = compAction === '0';
+    var resultHtml =
+      '<div class="result">' +
+      '<div class="actions-line">You ' +
+      (playerCoop ? '<span class="coop">stayed silent</span>' : '<span class="betray">testified</span>') +
+      ' — Chris ' +
+      (compCoop ? '<span class="coop">stayed silent</span>' : '<span class="betray">testified</span>') +
+      '.</div>' +
+      '<div>You get <strong>+' + payoff[0] + '</strong> year' + (payoff[0] === 1 ? '' : 's') +
+      ', Chris gets <strong>+' + payoff[1] + '</strong>.</div>' +
+      '</div>';
+
+    // Disable buttons during the reveal so double-clicks can't double-play.
+    renderGame(resultHtml);
+    var btnC = document.getElementById('choice-c');
+    var btnB = document.getElementById('choice-b');
+    btnC.disabled = true; btnB.disabled = true;
+
+    setTimeout(function () {
+      if (g.player_actions.length >= roundsFor(g.game_number)) {
+        finishGame();
+      } else {
+        renderGame();
+      }
+    }, RESULT_DISPLAY_MS);
+  }
+
+  function finishGame() {
+    var g = state.current;
+    g.ended_at = new Date().toISOString();
+    g.duration_seconds = Math.max(0,
+      Math.round((new Date(g.ended_at) - new Date(g.started_at)) / 1000));
+    state.games.push(g);
+    state.totals.player += g.player_score;
+    state.totals.computer += g.computer_score;
+    state.current = null;
+    saveState();
+    sendSnapshot();
+
+    if (g.game_number >= TOTAL_GAMES) {
+      state.screen = 'done';
+      saveState();
+      renderSaving();
+    } else {
+      renderInterlude(g);
+    }
+  }
+
+  // Between-game continuation modal ("Keep going!") with session progress bar,
+  // mirroring the original platform's inter-game screen.
+  function renderInterlude(lastGame) {
+    var done = state.games.length;
+    var pct = Math.round((done / TOTAL_GAMES) * 100);
+    h(
+      '<div class="overlay"><div class="modal">' +
+      '<h2>Game ' + lastGame.game_number + ' complete</h2>' +
+      '<p>This game: you <strong>+' + lastGame.player_score + '</strong> yrs, ' +
+      'Chris <strong>+' + lastGame.computer_score + '</strong> yrs.</p>' +
+      '<p>Running total: you <strong>' + state.totals.player + '</strong> yrs, ' +
+      'Chris <strong>' + state.totals.computer + '</strong> yrs.</p>' +
+      '<div class="progress-outer"><div class="progress-inner" style="width:' + pct + '%"></div></div>' +
+      '<p class="muted">' + done + ' of ' + TOTAL_GAMES + ' games played</p>' +
+      '<button class="btn btn-primary" id="next-btn">Keep going!</button>' +
+      '</div></div>'
+    );
+    document.getElementById('next-btn').onclick = function () {
+      state.current = newGame(state.games.length + 1);
+      saveState();
+      renderGame();
+    };
+  }
+
+  function renderSaving() {
+    h('<div class="card center"><h2>All games complete</h2><p class="muted">Saving your responses…</p></div>');
+    sendFinal(function (ok) {
+      if (ok) {
+        h('<div class="card center"><h2>All done — thank you!</h2>' +
+          '<p class="muted">Your responses were saved. You will be taken to a few final questions.</p></div>');
+      } else {
+        h('<div class="card center"><h2>All games complete</h2>' +
+          '<div class="error-box" style="margin-bottom:14px">We could not save your responses. ' +
+          'Please check your connection and try again.</div>' +
+          '<button class="btn btn-primary" id="retry-btn">Retry save</button></div>');
+        document.getElementById('retry-btn').onclick = renderSaving;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- boot --
+  if (state.screen === 'intro') {
+    renderIntro();
+  } else if (state.screen === 'done') {
+    // Completed sessions land here on revisit; retry the final save in case
+    // the earlier one failed before the parent advanced.
+    renderSaving();
+  } else {
+    if (!state.current) state.current = newGame(state.games.length + 1);
+    renderGame();
+  }
+})();
+</script>
+</body>
+</html>
