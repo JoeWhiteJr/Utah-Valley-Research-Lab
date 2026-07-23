@@ -1,7 +1,7 @@
 ---
 id: UVRL-T007
 title: Build the Prisoner's Dilemma study (Study 3 rerun) on the UVRL platform
-status: open
+status: in-progress
 priority: high
 type: feat
 owner: joe

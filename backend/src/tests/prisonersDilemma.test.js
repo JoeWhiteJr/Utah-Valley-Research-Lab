@@ -200,13 +200,18 @@ describe('prisoners-dilemma export layouts', () => {
   });
 });
 
-describe('frontend game config parity', () => {
-  // The static game mirrors the rules in a <script id="pd-config"> JSON block.
-  // If either side changes without the other, the experiment silently forks —
-  // this test is the tripwire.
+// The static game mirrors the rules in a <script id="pd-config"> JSON block.
+// If either side changes without the other, the experiment silently forks —
+// this suite is the tripwire. It can only run where the frontend tree is
+// checked out alongside the backend (host / CI) — inside the backend-only
+// docker container the files don't exist, so skip rather than fail.
+const FRONTEND_ROOT = path.resolve(__dirname, '../../../frontend');
+const describeWithFrontend = fs.existsSync(FRONTEND_ROOT) ? describe : describe.skip;
+
+describeWithFrontend('frontend game config parity', () => {
   const htmlPath = path.resolve(
-    __dirname,
-    '../../../frontend/public/study-games/prisoners-dilemma/index.html'
+    FRONTEND_ROOT,
+    'public/study-games/prisoners-dilemma/index.html'
   );
 
   it('embeds a pd-config JSON block matching the backend rules', () => {
@@ -230,7 +235,7 @@ describe('frontend game config parity', () => {
 
   it('GameFrame routes the iterated_pd experiment to the game html', () => {
     const gameFrame = fs.readFileSync(
-      path.resolve(__dirname, '../../../frontend/src/pages/study/GameFrame.jsx'),
+      path.resolve(FRONTEND_ROOT, 'src/pages/study/GameFrame.jsx'),
       'utf8'
     );
     expect(gameFrame).toContain("iterated_pd: '/study-games/prisoners-dilemma/index.html'");
