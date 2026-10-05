@@ -670,8 +670,6 @@ describe('Study API', () => {
     let detailCode;
 
     beforeAll(async () => {
-      // Use a unique X-Forwarded-For so the prior test's completed session
-      // doesn't trip the same-IP dedup check.
       const start = await request(app)
         .post('/api/study/start')
         .set('X-Forwarded-For', '10.99.0.1');
@@ -1023,18 +1021,20 @@ describe('Study API', () => {
     });
   });
 
-  describe('Dedup by ip_hash', () => {
-    it('rejects a second start within the dedup window if a prior session completed from same IP', async () => {
+  // The 24-hour same-IP block was removed (IRB decisions 2026-10-05): repeat
+  // participation is handled by the recruitment platform, and no IP address,
+  // IP hash, or user agent is stored.
+  describe('No IP-based dedup or IP storage', () => {
+    it('does not block a second session from the same IP after a completed one', async () => {
       const TEST_IP = '10.99.0.42';
       const start1 = await request(app)
         .post('/api/study/start')
-        .set('X-Forwarded-For', TEST_IP);
+        .set('X-Forwarded-For', TEST_IP)
+        .set('User-Agent', 'uvrl-test-agent/1.0');
       expect(start1.status).toBe(201);
-      // /finish now requires real proof of participation (consent + final
-      // response), so a complete dedup-trigger flow has to record consent and
-      // a /save before /finish — see fix/study-finish-quota-poison.
-      // Backdate created_at so the CONSENT_MIN_SECONDS gate (PR-5) doesn't
-      // 403 the immediate consent call.
+      // Complete the first session fully (consent + save + finish), which is
+      // what the old dedup keyed on. Backdate created_at so the consent
+      // minimum-time gate doesn't 403 the immediate consent call.
       await db.query(
         "UPDATE study_participants SET created_at = NOW() - INTERVAL '10 seconds' WHERE participant_code = $1",
         [start1.body.participant_code]
@@ -1045,27 +1045,43 @@ describe('Study API', () => {
       await request(app)
         .post('/api/study/save')
         .send({ participant_code: start1.body.participant_code, payload: { total_coins: 1 } });
-      // /save no longer marks the participant complete — completion now
-      // happens on /finish (clicked from the Debrief page). Without /finish,
-      // dedup wouldn't trigger.
       const finish = await request(app)
         .post('/api/study/finish')
         .send({ participant_code: start1.body.participant_code });
       expect(finish.status).toBe(200);
 
-      // Second start from the same IP should be rejected with 409.
       const start2 = await request(app)
         .post('/api/study/start')
-        .set('X-Forwarded-For', TEST_IP);
-      expect(start2.status).toBe(409);
-      expect(start2.body.error.message).toMatch(/already completed/i);
+        .set('X-Forwarded-For', TEST_IP)
+        .set('User-Agent', 'uvrl-test-agent/1.0');
+      expect(start2.status).toBe(201);
+      expect(start2.body.participant_code).not.toBe(start1.body.participant_code);
     });
 
-    it('allows starts from a different IP', async () => {
+    it('does not write ip_hash or user_agent on /start', async () => {
       const start = await request(app)
         .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.99');
+        .set('X-Forwarded-For', '10.99.0.99')
+        .set('User-Agent', 'uvrl-test-agent/1.0');
       expect(start.status).toBe(201);
+      const row = await db.query(
+        'SELECT ip_hash, user_agent FROM study_participants WHERE participant_code = $1',
+        [start.body.participant_code]
+      );
+      expect(row.rows).toHaveLength(1);
+      expect(row.rows[0].ip_hash).toBeNull();
+      expect(row.rows[0].user_agent).toBeNull();
+    });
+
+    it('admin participant detail no longer returns ip_hash or user_agent', async () => {
+      const start = await request(app)
+        .post('/api/study/start')
+        .set('X-Forwarded-For', '10.99.0.98');
+      const res = await request(app)
+        .get(`/api/study/participants/${start.body.participant_code}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(200);
+      expect(JSON.stringify(res.body)).not.toMatch(/ip_hash|user_agent/);
     });
   });
 
@@ -1265,18 +1281,20 @@ describe('Study API', () => {
         }
       }
 
+      const countParticipants = async () => (await db.query(
+        'SELECT COUNT(*)::int AS n FROM study_participants WHERE study_id = $1',
+        [studyId]
+      )).rows[0].n;
+      const before = await countParticipants();
+
       const res = await request(app)
         .post('/api/study/start')
         .set('X-Forwarded-For', '10.99.0.111');
       expect(res.status).toBe(410);
       expect(res.body.error.message).toMatch(/no longer recruiting/i);
 
-      // And: no rogue participant row was created for this IP.
-      const stragglers = await db.query(
-        "SELECT 1 FROM study_participants WHERE ip_hash = $1",
-        [require('crypto').createHash('sha256').update('uvrl-study:10.99.0.111').digest('hex').slice(0, 32)]
-      );
-      expect(stragglers.rows).toHaveLength(0);
+      // And: no rogue participant row was created by the rejected /start.
+      expect(await countParticipants()).toBe(before);
 
       // Clean up the quota-seed rows so later tests in this suite still find
       // an open recruiting slot if anything reruns.

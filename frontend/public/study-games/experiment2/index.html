@@ -368,14 +368,14 @@ RECOGNITION PROGRAM: "Spotlight Award"
 - No extra work required (given to everyone on schedule)
 
 PATTERN:
-The spotlights follow a specific pattern—they come in an alternating schedule,
+The spotlights follow a specific pattern: they come in an alternating schedule,
 with quiet months in between:
 
-Month 1: — (no spotlight)
+Month 1: (no spotlight)
 Month 2: ⭐ Spotlight
-Month 3: — (no spotlight)
+Month 3: (no spotlight)
 Month 4: ⭐ Spotlight
-Month 5: — (no spotlight)
+Month 5: (no spotlight)
 Month 6: ⭐ Spotlight
 ...continues alternating...
 
@@ -521,7 +521,7 @@ Everything else about the job stays the same.`
                 <li>How long would you stay?</li>
                 <li>How much would you value the recognition?</li>
             </ul>
-            <p>Take your time. There are no right answers — we want your honest preferences.</p>
+            <p>Take your time. There are no right answers. We want your honest preferences.</p>
             <p style="color:#cbd2d9;">This should take about 12 minutes.</p>
             <button id="btn-start">Begin Survey</button>
         `, phases.length, 0);
@@ -548,7 +548,7 @@ Everything else about the job stays the same.`
 
         const salaryOpts = SALARY_OPTIONS.map(v => ({
             value: v,
-            label: v === 0 ? '$0 — recognition is more important than money' : `$${v.toLocaleString()} extra per year`
+            label: v === 0 ? '$0: recognition is more important than money' : `$${v.toLocaleString()} extra per year`
         }));
 
         render(`
@@ -728,7 +728,7 @@ Everything else about the job stays the same.`
         setTimeout(() => {
             render(`
                 <h2>Memory Test</h2>
-                <div class="digit-display">${seq.join(' — ')}</div>
+                <div class="digit-display">${seq.join(', ')}</div>
                 <div class="countdown" id="countdown">3</div>
             `, phases.length, phases.indexOf(showWorkingMemory));
             let n = 3;
@@ -888,7 +888,7 @@ Everything else about the job stays the same.`
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             document.getElementById('save-status').textContent = 'Data saved. Thank you!';
         }).catch(err => {
-            document.getElementById('save-status').textContent = 'Save failed — downloading backup.';
+            document.getElementById('save-status').textContent = 'Save failed. Downloading backup.';
             const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);

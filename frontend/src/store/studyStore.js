@@ -1,9 +1,11 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { studyApi } from '../services/api'
+import { nextStepAfter } from '../pages/study/constants'
 
 // Steps the participant moves through. `step` is the source of truth for routing.
-// landing → consent → demographics → game → debrief → done
+// EJ: landing → consent → game → demographics → debrief → done
+// PD: landing → consent → demographics → game → debrief → done (see stepOrderFor)
 const initialState = {
   step: 'landing',
   participant_code: null,
@@ -20,6 +22,14 @@ const initialState = {
   finishStatus: 'idle',
   finishError: null,
   completedAt: null,
+  // Recruitment platform name ('prolific' | 'qualtrics' | null). The platform
+  // ID itself is never kept client-side; the server stores it separately.
+  platform: null,
+  // From /finish: { platform, code, redirect_url } when the session came from
+  // a platform and the study has a completion code; else null.
+  completion: null,
+  // PD: { base_cents, bonus_cents, total_cents } from /payment-summary.
+  payment: null,
 }
 
 export const useStudyStore = create(
@@ -29,11 +39,12 @@ export const useStudyStore = create(
 
       setStep: (step) => set({ step }),
 
-      start: async (slug = null) => {
+      start: async (slug = null, platformInfo = null) => {
         set({ loading: true, error: null })
         try {
-          const { data } = await studyApi.start(slug)
+          const { data } = await studyApi.start(slug, platformInfo)
           set({
+            platform: data.platform || null,
             participant_code: data.participant_code,
             study_slug: data.study_slug || null,
             study_title: data.study_title || null,
@@ -56,7 +67,7 @@ export const useStudyStore = create(
       // which is what closes the bot-can-skip-consent half of the
       // quota-poisoning chain.
       submitConsent: async () => {
-        const { participant_code } = get()
+        const { participant_code, experiment } = get()
         if (!participant_code) {
           set({ error: 'No active session. Please refresh and try again.' })
           return false
@@ -64,7 +75,7 @@ export const useStudyStore = create(
         set({ loading: true, error: null })
         try {
           await studyApi.consent(participant_code, { consented: true, demographics: null })
-          set({ step: 'game', loading: false })
+          set({ step: nextStepAfter('consent', experiment), loading: false })
           return true
         } catch (err) {
           set({
@@ -75,12 +86,12 @@ export const useStudyStore = create(
         }
       },
 
-      // Post-game demographics submit. Does NOT include `consented: true` —
+      // Demographics submit (after the game for EJ, before it for PD). Does NOT include `consented: true` —
       // the backend will reject this call with 409 if consent_given_at is
       // still null (which it can't be on the real flow because the participant
       // already went through submitConsent).
       submitDemographics: async (demographics) => {
-        const { participant_code } = get()
+        const { participant_code, experiment } = get()
         if (!participant_code) {
           set({ error: 'No active session. Please refresh and try again.' })
           return false
@@ -88,7 +99,7 @@ export const useStudyStore = create(
         set({ loading: true, error: null })
         try {
           await studyApi.consent(participant_code, { demographics })
-          set({ step: 'debrief', loading: false })
+          set({ step: nextStepAfter('demographics', experiment), loading: false })
           return true
         } catch (err) {
           set({
@@ -99,7 +110,29 @@ export const useStudyStore = create(
         }
       },
 
-      markComplete: () => set({ step: 'demographics' }),
+      markComplete: () => set({ step: nextStepAfter('game', get().experiment) }),
+
+      // PD payment step: fetch the server-computed summary. Returns the
+      // summary or null (error is surfaced in `error`).
+      loadPaymentSummary: async () => {
+        const { participant_code } = get()
+        if (!participant_code) return null
+        set({ loading: true, error: null })
+        try {
+          const { data } = await studyApi.paymentSummary(participant_code)
+          set({ payment: data, loading: false })
+          return data
+        } catch (err) {
+          set({
+            loading: false,
+            error: err.response?.data?.error?.message || 'Could not load your payment summary.',
+          })
+          return null
+        }
+      },
+
+      // Leave the PD payment step for the debrief.
+      continueFromPayment: () => set({ step: nextStepAfter('payment', get().experiment) }),
 
       // Final step — called from the Debrief page's Finish button. Posts to
       // /study/finish so the backend marks completed_at NOW (not on /save),
@@ -123,6 +156,8 @@ export const useStudyStore = create(
           set({
             finishStatus: 'success',
             completedAt: res?.data?.completed_at ?? null,
+            completion: res?.data?.completion ?? null,
+            payment: res?.data?.payment ?? get().payment,
             step: 'done',
           })
         } catch (err) {
@@ -163,6 +198,8 @@ export const useStudyStore = create(
         finishStatus: state.finishStatus === 'pending' ? 'idle' : state.finishStatus,
         finishError: state.finishError,
         completedAt: state.completedAt,
+        platform: state.platform,
+        payment: state.payment,
       }),
     }
   )

@@ -14,6 +14,8 @@
 // these rules in frontend/public/study-games/prisoners-dilemma/index.html —
 // keep the two in sync (guarded by tests in tests/prisonersDilemma.test.js).
 
+const { tallyPdRounds, bonusCentsFromTally } = require('./payment');
+
 const TRAINING_ROUNDS = 8;
 const EXTINCTION_ROUNDS = 30;
 // High-stakes sessions: 25 training + 1 extinction = 26 games total.
@@ -139,6 +141,14 @@ const gamesView = {
   ],
 };
 
+// Panel payment (IRB decisions 2026-10-05): $6.00 base for every completer
+// plus a decision-dependent bonus of $0 to $5, same formula in every condition.
+const BASE_PAYMENT_CENTS = 600;
+
+function computeBonusCents(payload) {
+  return bonusCentsFromTally(tallyPdRounds(payload?.games, PAYOFFS));
+}
+
 function countChar(actions, ch) {
   if (typeof actions !== 'string') return 0;
   let n = 0;
@@ -149,6 +159,12 @@ function countChar(actions, ch) {
 module.exports = {
   slug: 'prisoners-dilemma',
   title: 'Decision-Making in Repeated Business Interactions',
+  // Shown after the final game (Payment step) and used for the Prolific bonus
+  // export. Studies without `payment` (EJ: flat pay set on Prolific) skip both.
+  payment: {
+    base_cents: BASE_PAYMENT_CENTS,
+    computeBonusCents,
+  },
   experiments: {
     iterated_pd: {
       prefix: 'PD',

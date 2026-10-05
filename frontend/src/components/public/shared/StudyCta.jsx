@@ -60,15 +60,15 @@ export default function StudyCta() {
                 <p className="text-gray-600 mb-4 leading-relaxed">{study.blurb}</p>
               )}
               <div className="flex flex-wrap gap-4 mb-6 text-sm text-gray-600">
-                {study.estimated_minutes && (
+                {(study.estimated_time_label || study.estimated_minutes) && (
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-pub-blue-600" />
-                    About {study.estimated_minutes} minutes
+                    {study.estimated_time_label || `About ${study.estimated_minutes} minutes`}
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  Anonymous — no account needed
+                  Confidential, no account needed
                 </span>
               </div>
               <Link

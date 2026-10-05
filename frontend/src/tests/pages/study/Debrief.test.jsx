@@ -39,9 +39,9 @@ describe('StudyDebrief /finish UI', () => {
     vi.clearAllMocks()
   })
 
-  it('renders the Finish button enabled when finishStatus is idle', () => {
+  it('renders the Continue button enabled when finishStatus is idle', () => {
     render(<StudyDebrief />)
-    const button = screen.getByRole('button', { name: /finish/i })
+    const button = screen.getByRole('button', { name: /continue/i })
     expect(button).not.toBeDisabled()
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -67,7 +67,7 @@ describe('StudyDebrief /finish UI', () => {
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
     // Finish button is still rendered (not navigated away) so the participant
     // can retry from either spot.
-    expect(screen.getByRole('button', { name: /finish/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /continue/i })).toBeInTheDocument()
   })
 
   it('does NOT render the alert when finishStatus is success (already advanced to done)', () => {
@@ -99,7 +99,7 @@ describe('StudyDebrief Finish button click behavior', () => {
     })
 
     render(<StudyDebrief />)
-    const finishBtn = screen.getByRole('button', { name: /^finish$/i })
+    const finishBtn = screen.getByRole('button', { name: /^continue: get my completion code and return to prolific$/i })
     expect(finishBtn).not.toBeDisabled()
 
     fireEvent.click(finishBtn)
@@ -126,7 +126,7 @@ describe('StudyDebrief Finish button click behavior', () => {
     useStudyStore.setState({ finish: finishSpy })
 
     render(<StudyDebrief />)
-    const finishBtn = screen.getByRole('button', { name: /^finish$/i })
+    const finishBtn = screen.getByRole('button', { name: /^continue: get my completion code and return to prolific$/i })
 
     fireEvent.click(finishBtn)
     // Wait for the pending state to render so the button is disabled.
@@ -139,5 +139,53 @@ describe('StudyDebrief Finish button click behavior', () => {
     await waitFor(() => {
       expect(finishSpy).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+describe('StudyDebrief IRB text per study', () => {
+  beforeEach(() => {
+    resetStore()
+    vi.clearAllMocks()
+  })
+
+  it('EJ treasure_hunt shows only Task A, no results-email opt-in, no student/credit wording', () => {
+    render(<StudyDebrief />)
+    expect(screen.getByRole('heading', { name: 'Thank You for Participating' })).toBeInTheDocument()
+    expect(screen.getByText('Task A: Digital Treasure Hunt')).toBeInTheDocument()
+    expect(screen.queryByText('Task B: Career Choice Survey')).toBeNull()
+    expect(screen.queryByText('Task C: Pattern Memory Challenge')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByText(/Want to hear about the results/)).toBeNull()
+    const text = document.body.textContent
+    expect(text).not.toMatch(/student|credit|instructor|gift card|anonymous|david\.benson/i)
+    expect(text).not.toMatch(/\u2014/)
+  })
+
+  it('EJ pattern_memory shows only the Task C section', () => {
+    resetStore({ experiment: 'pattern_memory', condition: 'RANDOM' })
+    render(<StudyDebrief />)
+    expect(screen.getByText('Task C: Pattern Memory Challenge')).toBeInTheDocument()
+    expect(screen.queryByText('Task A: Digital Treasure Hunt')).toBeNull()
+  })
+
+  it('PD shows its own debrief: discloses Chris, the version, and the participant code', () => {
+    resetStore({
+      experiment: 'iterated_pd',
+      condition: 'High 50% Alternating',
+      participant_code: 'PD_abc123',
+      study_slug: 'prisoners-dilemma',
+    })
+    render(<StudyDebrief />)
+    expect(screen.getByRole('heading', { name: 'Debriefing' })).toBeInTheDocument()
+    expect(screen.getByText(/Chris was a computer program, not a person\./)).toBeInTheDocument()
+    expect(screen.getByText(/Schedule \(b\).*Scenario version: serious\./)).toBeInTheDocument()
+    expect(screen.getByText('PD_abc123')).toBeInTheDocument()
+    expect(screen.getByText(/You will receive the \$6\.00 base payment/)).toBeInTheDocument()
+    const text = document.body.textContent
+    expect(text).not.toMatch(/Festinger/)
+    expect(text).not.toMatch(/student|credit|instructor|gift card|anonymous/i)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /withdraw/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /^continue$/i })).toBeInTheDocument()
   })
 })

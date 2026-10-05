@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { useStudyStore } from '../../store/studyStore'
 import Button from '../../components/Button'
 import Input from '../../components/Input'
-import { MIN_AGE, MAX_AGE } from './constants'
+import { MIN_AGE, MAX_AGE, isPdExperiment } from './constants'
 
 const GENDER_OPTIONS = ['Female', 'Male', 'Non-binary', 'Prefer to self-describe', 'Prefer not to say']
 const ETHNICITY_OPTIONS = [
@@ -27,7 +27,7 @@ const EDUCATION_OPTIONS = [
 ]
 
 export default function StudyDemographics() {
-  const { submitDemographics, loading, error } = useStudyStore()
+  const { submitDemographics, loading, error, experiment } = useStudyStore()
   const [form, setForm] = useState({
     age: '',
     gender: '',
@@ -75,10 +75,10 @@ export default function StudyDemographics() {
     <div className="flex items-center justify-center min-h-screen p-4">
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-5 sm:p-8 max-w-xl w-full">
         <h1 className="font-display font-bold text-2xl text-text-primary dark:text-gray-100 mb-2">
-          One last thing
+          {isPdExperiment(experiment) ? 'A few questions about you' : 'One last thing'}
         </h1>
         <p className="text-text-secondary dark:text-gray-400 mb-6 text-sm">
-          A few quick questions about you to help us describe the participant pool. All answers are anonymous.
+          A few quick questions about you to help us describe the participant pool. All answers are confidential.
         </p>
         {error && (
           <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 rounded-lg text-red-700 dark:text-red-400 text-sm">

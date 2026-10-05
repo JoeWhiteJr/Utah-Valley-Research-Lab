@@ -133,9 +133,139 @@ export default function ResearchStudies() {
           <FunnelCard slug={activeSlug} />
         </>
       )}
+      <PanelSettingsCard onError={setError} />
       <VerifyCompletionCode />
       <RecentParticipants />
     </div>
+  )
+}
+
+async function downloadAuthed(url, filename) {
+  const token = localStorage.getItem('token')
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(`Download failed (${res.status})`)
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = objectUrl
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(objectUrl)
+}
+
+// Prolific / Qualtrics Panels settings per study (UVRL-T010): completion code
+// + redirect template, payment CSVs, and the manual platform-ID purge.
+function PanelSettingsCard({ onError }) {
+  const [studies, setStudies] = useState([])
+  const [drafts, setDrafts] = useState({})
+  const [savedSlug, setSavedSlug] = useState(null)
+  const [purgeDays, setPurgeDays] = useState('14')
+  const [purgeResult, setPurgeResult] = useState(null)
+
+  const load = useCallback(async () => {
+    try {
+      const { data } = await studyApi.panelSettings()
+      setStudies(data.studies)
+      setDrafts(Object.fromEntries(data.studies.map((st) => [st.slug, {
+        completion_code: st.completion_code || '',
+        completion_redirect_url: st.completion_redirect_url || '',
+      }])))
+    } catch (err) {
+      onError(err.response?.data?.error?.message || 'Failed to load panel settings')
+    }
+  }, [onError])
+
+  useEffect(() => { load() }, [load])
+
+  const update = (slug, key) => (e) =>
+    setDrafts((d) => ({ ...d, [slug]: { ...d[slug], [key]: e.target.value } }))
+
+  const save = async (slug) => {
+    setSavedSlug(null)
+    try {
+      const draft = drafts[slug]
+      await studyApi.updatePanelSettings(slug, {
+        completion_code: draft.completion_code.trim() || null,
+        completion_redirect_url: draft.completion_redirect_url.trim(),
+      })
+      setSavedSlug(slug)
+      load()
+    } catch (err) {
+      const details = err.response?.data?.error?.details
+      onError(details?.[0]?.msg || err.response?.data?.error?.message || 'Failed to save panel settings')
+    }
+  }
+
+  const download = async (slug, kind) => {
+    try {
+      await downloadAuthed(studyApi.paymentCsvUrl(slug, kind), `${slug}_${kind}.csv`)
+    } catch (err) {
+      onError(err.message)
+    }
+  }
+
+  const purge = async () => {
+    setPurgeResult(null)
+    try {
+      const { data } = await studyApi.purgePlatformIds(parseInt(purgeDays, 10) || undefined)
+      setPurgeResult(`Deleted ${data.deleted} platform ID row(s) for sessions completed more than ${data.days} days ago.`)
+    } catch (err) {
+      onError(err.response?.data?.error?.message || 'Purge failed')
+    }
+  }
+
+  return (
+    <section className="mt-6 bg-white dark:bg-gray-800 rounded-organic shadow-soft p-5">
+      <h2 className="font-semibold text-text-primary dark:text-gray-100 mb-1">Recruitment platform (Prolific / Qualtrics)</h2>
+      <p className="text-xs text-text-secondary dark:text-gray-400 mb-4">
+        Paste the completion code from the platform&apos;s study settings. Leave it blank to turn the
+        return redirect off. The redirect URL must contain {'{code}'}.
+      </p>
+      <div className="space-y-5">
+        {studies.map((st) => (
+          <div key={st.slug} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+            <p className="font-medium text-text-primary dark:text-gray-100 mb-2">
+              {st.title} <span className="text-xs text-text-secondary">({st.slug}, {st.status})</span>
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Input
+                label="Completion code"
+                value={drafts[st.slug]?.completion_code ?? ''}
+                onChange={update(st.slug, 'completion_code')}
+              />
+              <div className="sm:col-span-2">
+                <Input
+                  label="Redirect URL template"
+                  value={drafts[st.slug]?.completion_redirect_url ?? ''}
+                  onChange={update(st.slug, 'completion_redirect_url')}
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 mt-3 items-center">
+              <Button size="sm" onClick={() => save(st.slug)}>Save</Button>
+              <Button size="sm" variant="outline" onClick={() => download(st.slug, 'approvals')}>
+                <Download size={14} /> Completed IDs CSV
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => download(st.slug, 'bonuses')}>
+                <Download size={14} /> Prolific bonus CSV
+              </Button>
+              {savedSlug === st.slug && <span className="text-xs text-emerald-600">Saved</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-5 flex flex-wrap items-end gap-2">
+        <div className="w-32">
+          <Input label="Purge after (days)" type="number" min={8} value={purgeDays} onChange={(e) => setPurgeDays(e.target.value)} />
+        </div>
+        <Button size="sm" variant="outline" onClick={purge}>Purge platform IDs</Button>
+      </div>
+      <p className="mt-2 text-xs text-text-secondary dark:text-gray-400">
+        Run after payments are approved and the 7-day withdrawal window has passed. Deletes only the
+        platform IDs (not responses) for sessions completed more than that many days ago. Minimum 8.
+      </p>
+      {purgeResult && <p className="mt-2 text-xs text-emerald-600">{purgeResult}</p>}
+    </section>
   )
 }
 

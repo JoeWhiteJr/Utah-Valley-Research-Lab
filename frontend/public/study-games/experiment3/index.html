@@ -521,7 +521,7 @@
             <p>You will see <strong>${CONFIG.n_encoding_cards} cards</strong>, one at a time.
             Each card shows for 2 seconds. Try to remember the sequence.</p>
             <p>Pay close attention!</p>
-            <button id="btn-go">I'm ready — start</button>
+            <button id="btn-go">I'm ready, start</button>
         `, TOTAL_PHASES, phaseIdx);
         document.getElementById('btn-go').addEventListener('click', () => playSequence(0, []));
     }
@@ -597,10 +597,10 @@
         phaseStep();
         const correct = condition === 'NR_PATTERN' ? 'A' : 'B';
         const options = [
-            { value: 'A', label: 'A) ❌✓❌✓❌✓❌✓ — alternating Blank/Ace' },
-            { value: 'B', label: 'B) ✓❌❌✓✓❌✓❌ — random mix' },
-            { value: 'C', label: 'C) ❌❌❌❌✓✓✓✓ — blanks first, then aces' },
-            { value: 'D', label: 'D) ✓✓✓✓❌❌❌❌ — aces first, then blanks' },
+            { value: 'A', label: 'A) ❌✓❌✓❌✓❌✓: alternating Blank/Ace' },
+            { value: 'B', label: 'B) ✓❌❌✓✓❌✓❌: random mix' },
+            { value: 'C', label: 'C) ❌❌❌❌✓✓✓✓: blanks first, then aces' },
+            { value: 'D', label: 'D) ✓✓✓✓❌❌❌❌: aces first, then blanks' },
         ];
         render(`
             <h2>Memory Test</h2>
@@ -625,10 +625,10 @@
             <h2>Pattern Question</h2>
             <p>Was there a pattern in the card sequence?</p>
             <form id="pat-form">${radioListHTML('pattern_choice', [
-                { value: 'none', label: 'No pattern — totally random' },
-                { value: 'alternating', label: 'Yes — cards alternated (Blank, Ace, Blank, Ace)' },
-                { value: 'blanks_first', label: 'Yes — Blanks came first, then Aces' },
-                { value: 'aces_first', label: 'Yes — Aces came first, then Blanks' },
+                { value: 'none', label: 'No pattern, totally random' },
+                { value: 'alternating', label: 'Yes, cards alternated (Blank, Ace, Blank, Ace)' },
+                { value: 'blanks_first', label: 'Yes, Blanks came first, then Aces' },
+                { value: 'aces_first', label: 'Yes, Aces came first, then Blanks' },
                 { value: 'unsure', label: "I'm not sure / didn't notice" },
             ])}</form>
             <button id="btn-cont">Continue</button>
@@ -659,8 +659,8 @@
                     <input type="range" name="rating" id="rating-slider" min="1" max="7" step="1" value="4"
                            oninput="document.getElementById('rating-v').textContent=this.value">
                     <div class="slider-row">
-                        <span>1 — Definitely BLANK</span>
-                        <span>7 — Definitely ACE</span>
+                        <span>1: Definitely BLANK</span>
+                        <span>7: Definitely ACE</span>
                     </div>
                     <div class="slider-value" id="rating-v">4</div>
                 </div>
@@ -754,7 +754,7 @@
             const fb = document.getElementById('feedback');
             if (choice === 'SKIP') {
                 fb.className = 'feedback skip';
-                fb.textContent = 'Skipped — no change';
+                fb.textContent = 'Skipped, no change';
             } else {
                 wasCorrect = (choice === next);
                 pointsChange = wasCorrect ? CONFIG.bet_amount : -CONFIG.bet_amount;
@@ -840,13 +840,13 @@
         render(`
             <h2>Memory Test</h2>
             <p>You'll see 5 digits for 3 seconds. Type them <strong>BACKWARDS</strong>.</p>
-            <p style="color:#cbd2d9;">Example: if you see <code>1 — 2 — 3</code>, type <code>321</code>.</p>
+            <p style="color:#cbd2d9;">Example: if you see <code>1, 2, 3</code>, type <code>321</code>.</p>
             <button id="btn-go">Show digits</button>
         `, TOTAL_PHASES, phaseIdx);
         document.getElementById('btn-go').addEventListener('click', () => {
             const digits = Array.from({ length: 5 }, () => 1 + Math.floor(Math.random() * 9));
             render(`
-                <div class="digit-display">${digits.join(' — ')}</div>
+                <div class="digit-display">${digits.join(', ')}</div>
                 <div class="counter" id="cd">3</div>
             `, TOTAL_PHASES, phaseIdx);
             let n = 3;
@@ -977,7 +977,7 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             document.getElementById('save-status').textContent = 'Data saved. Thank you!';
         } catch (err) {
-            document.getElementById('save-status').textContent = 'Save failed — downloading backup.';
+            document.getElementById('save-status').textContent = 'Save failed. Downloading backup.';
             const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);

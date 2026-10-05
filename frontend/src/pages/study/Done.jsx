@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useStudyStore } from '../../store/studyStore'
 import { CheckCircle2, Copy, Check } from 'lucide-react'
 
-// Friendlier date format than .toLocaleString() — students screenshot this and
-// instructors read it across timezones, so an explicit month/day/year + time
-// is cleaner than locale-dependent output.
+// Friendlier date format than .toLocaleString(): an explicit month/day/year +
+// time is cleaner than locale-dependent output.
 function formatCompletedAt(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
   const datePart = date.toLocaleDateString(undefined, {
@@ -19,16 +18,37 @@ function formatCompletedAt(date) {
   return `${datePart} at ${timePart}`
 }
 
+// Seconds before an automatic return to the recruitment platform.
+export const REDIRECT_COUNTDOWN_SECONDS = 5
+
+const PLATFORM_LABELS = { prolific: 'Prolific', qualtrics: 'Qualtrics' }
+
 export default function StudyDone() {
-  const { participant_code, study_title, reset } = useStudyStore()
+  const { participant_code, study_title, completion, reset } = useStudyStore()
   // Capture the completion code + time on mount so it stays stable even after
   // reset() clears the store on unmount or if the user revisits.
   const captured = useRef({
-    code: participant_code,
+    // With a platform completion (session came from Prolific/Qualtrics and
+    // the study has a completion code set), show the platform's code and
+    // send the participant back. Otherwise show the participant code.
+    code: completion?.code || participant_code,
+    completion: completion || null,
     title: study_title,
     completedAt: new Date(),
   })
   const [copied, setCopied] = useState(false)
+  const redirect = captured.current.completion
+  const [secondsLeft, setSecondsLeft] = useState(REDIRECT_COUNTDOWN_SECONDS)
+
+  useEffect(() => {
+    if (!redirect?.redirect_url) return undefined
+    if (secondsLeft <= 0) {
+      window.location.assign(redirect.redirect_url)
+      return undefined
+    }
+    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [redirect, secondsLeft])
 
   useEffect(() => {
     // Reset on unmount so a fresh participant on this device starts a new session.
@@ -100,15 +120,34 @@ export default function StudyDone() {
           </p>
         )}
 
+        {redirect ? (
+          <div className="bg-blue-50 dark:bg-blue-900/20 print:bg-white print:border-gray-300 border border-blue-200 dark:border-blue-800 rounded-organic p-4 mb-6 text-sm text-text-secondary dark:text-gray-300 print:text-gray-800">
+            <p className="font-semibold text-text-primary dark:text-gray-100 print:text-black mb-1">
+              Return to {PLATFORM_LABELS[redirect.platform] || 'Prolific'} to get paid
+            </p>
+            <p className="mb-3" aria-live="polite">
+              You will be taken back to {PLATFORM_LABELS[redirect.platform] || 'Prolific'} in {Math.max(secondsLeft, 0)} seconds.
+              If nothing happens, use the button below.
+            </p>
+            <a
+              href={redirect.redirect_url}
+              className="inline-flex w-full justify-center px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-semibold print:hidden"
+            >
+              Return to {PLATFORM_LABELS[redirect.platform] || 'Prolific'}
+            </a>
+          </div>
+        ) : (
         <div className="bg-blue-50 dark:bg-blue-900/20 print:bg-white print:border-gray-300 border border-blue-200 dark:border-blue-800 rounded-organic p-4 mb-6 text-sm text-text-secondary dark:text-gray-300 print:text-gray-800">
           <p className="font-semibold text-text-primary dark:text-gray-100 print:text-black mb-1">
-            Need credit for this study?
+            Return to Prolific to get paid
           </p>
           <p>
-            Take a screenshot of this page (or copy the code above) and send it
-            to your instructor as proof of completion.
+            Copy the completion code above and enter it on Prolific (or your
+            Qualtrics panel) so your submission is marked complete and you are
+            paid.
           </p>
         </div>
+        )}
 
         <div className="text-center print:hidden">
           <a

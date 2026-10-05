@@ -124,7 +124,7 @@ export default function StudyGameFrame() {
             You&apos;ve been assigned an interactive clicking task that hasn&apos;t been tested on touch devices. For the best experience, please return to this link on a laptop or desktop computer.
           </p>
           <p className="text-xs text-text-secondary dark:text-gray-500">
-            Your participant code has been saved — if you reopen this link on a desktop, you&apos;ll resume where you left off.
+            Your participant code has been saved. If you reopen this link on a desktop, you&apos;ll resume where you left off.
           </p>
           <div className="flex flex-col gap-2 pt-2">
             <Button onClick={() => setMobileOverride(true)} variant="outline" className="w-full">

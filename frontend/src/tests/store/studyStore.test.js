@@ -48,7 +48,7 @@ describe('studyStore', () => {
     })
     await useStudyStore.getState().start()
     const s = useStudyStore.getState()
-    expect(studyApi.start).toHaveBeenCalledWith(null)
+    expect(studyApi.start).toHaveBeenCalledWith(null, null)
     expect(s.participant_code).toBe('TH_123_abcd')
     expect(s.study_slug).toBe('effort-justification')
     expect(s.study_title).toBe('Effort Justification & Behavioral Persistence')
@@ -63,7 +63,7 @@ describe('studyStore', () => {
       data: { participant_code: 'X', experiment: 'e', condition: 'c', study_slug: 'foo' },
     })
     await useStudyStore.getState().start('foo')
-    expect(studyApi.start).toHaveBeenCalledWith('foo')
+    expect(studyApi.start).toHaveBeenCalledWith('foo', null)
   })
 
   it('start() captures error message and stays on landing', async () => {
@@ -121,6 +121,42 @@ describe('studyStore', () => {
     expect(useStudyStore.getState().step).toBe('demographics')
     await useStudyStore.getState().finish()
     expect(studyApi.finish).toHaveBeenCalledWith('TH_x')
+    expect(useStudyStore.getState().step).toBe('done')
+  })
+
+  it('PD (iterated_pd) asks demographics BEFORE the game: consent -> demographics -> game -> debrief', async () => {
+    useStudyStore.setState({ participant_code: 'PD_x', experiment: 'iterated_pd', step: 'consent' })
+    studyApi.consent.mockResolvedValue({ data: { ok: true } })
+    await useStudyStore.getState().submitConsent()
+    expect(useStudyStore.getState().step).toBe('demographics')
+    await useStudyStore.getState().submitDemographics({ age: 25 })
+    expect(useStudyStore.getState().step).toBe('game')
+    useStudyStore.getState().markComplete()
+    expect(useStudyStore.getState().step).toBe('payment')
+    useStudyStore.getState().continueFromPayment()
+    expect(useStudyStore.getState().step).toBe('debrief')
+  })
+
+  it('start() sends platform info and keeps only the platform name client-side', async () => {
+    studyApi.start.mockResolvedValue({
+      data: { participant_code: 'PD_p', experiment: 'iterated_pd', condition: 'Low 100% Cooperate', platform: 'prolific' },
+    })
+    const info = { platform: 'prolific', pid: 'PID123', study_id: null, session_id: null }
+    await useStudyStore.getState().start('prisoners-dilemma', info)
+    expect(studyApi.start).toHaveBeenCalledWith('prisoners-dilemma', info)
+    expect(useStudyStore.getState().platform).toBe('prolific')
+    expect(JSON.stringify(useStudyStore.getState())).not.toContain('PID123')
+  })
+
+  it('finish() stores the completion redirect and payment from the server', async () => {
+    useStudyStore.setState({ participant_code: 'PD_f', step: 'debrief' })
+    const completion = { platform: 'prolific', code: 'C1', redirect_url: 'https://app.prolific.com/submissions/complete?cc=C1' }
+    studyApi.finish.mockResolvedValue({
+      data: { ok: true, completed_at: '2026-10-05T12:00:00Z', completion, payment: { base_cents: 600, bonus_cents: 25, total_cents: 625 } },
+    })
+    await useStudyStore.getState().finish()
+    expect(useStudyStore.getState().completion).toEqual(completion)
+    expect(useStudyStore.getState().payment.total_cents).toBe(625)
     expect(useStudyStore.getState().step).toBe('done')
   })
 

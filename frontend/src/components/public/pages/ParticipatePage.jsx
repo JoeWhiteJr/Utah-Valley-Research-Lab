@@ -46,7 +46,7 @@ export default function ParticipatePage() {
           </h1>
           <p className="text-lg text-gray-600 dark:text-gray-400 max-w-2xl">
             Anyone can participate in our active studies. Most take 10–20 minutes,
-            require no account or email, and store your responses anonymously.
+            require no account or email, and keep your responses confidential.
           </p>
         </div>
 
@@ -123,15 +123,15 @@ function StudyCard({ study }) {
           <p className="text-gray-600 dark:text-gray-400 mb-5 leading-relaxed">{study.blurb}</p>
         )}
         <div className="flex flex-wrap gap-4 mb-6 text-sm text-gray-600 dark:text-gray-400">
-          {study.estimated_minutes && (
+          {(study.estimated_time_label || study.estimated_minutes) && (
             <span className="inline-flex items-center gap-1.5">
               <Clock className="w-4 h-4 text-pub-blue-600 dark:text-pub-blue-400" />
-              About {study.estimated_minutes} minutes
+              {study.estimated_time_label || `About ${study.estimated_minutes} minutes`}
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            Anonymous
+            Confidential
           </span>
         </div>
         <Link

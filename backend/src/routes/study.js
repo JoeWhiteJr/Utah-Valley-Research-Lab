@@ -6,6 +6,7 @@ const logger = require('../config/logger');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { createLimiter } = require('../middleware/rateLimiter');
 const { getStudyConfig } = require('../research-studies');
+const { buildCompletionUrl, formatDollars } = require('../research-studies/payment');
 const { CONSENT_MIN_SECONDS } = require('../research-studies/study-constants');
 const { recordLimitHit, getLimitHits } = require('../services/studyMetrics');
 
@@ -18,14 +19,14 @@ async function resolveStudy(slug) {
   let dbRow;
   if (slug) {
     const result = await db.query(
-      `SELECT id, slug, title, blurb, estimated_minutes, status, recruitment_target_per_condition
+      `SELECT id, slug, title, blurb, estimated_minutes, estimated_time_label, status, recruitment_target_per_condition
        FROM studies WHERE slug = $1`,
       [slug]
     );
     dbRow = result.rows[0];
   } else {
     const result = await db.query(
-      `SELECT id, slug, title, blurb, estimated_minutes, status, recruitment_target_per_condition
+      `SELECT id, slug, title, blurb, estimated_minutes, estimated_time_label, status, recruitment_target_per_condition
        FROM studies WHERE status = 'active'
        ORDER BY created_at DESC LIMIT 1`
     );
@@ -49,9 +50,34 @@ const saveLimiter = createLimiter({
   message: 'Too many save requests, please slow down'
 });
 
-function hashIp(ip) {
-  if (!ip) return null;
-  return crypto.createHash('sha256').update(`uvrl-study:${ip}`).digest('hex').slice(0, 32);
+// Recruitment-platform IDs (UVRL-T010). Accepts Prolific's standard URL
+// params as forwarded by the frontend, or a Qualtrics Panels ID. Anything
+// malformed is dropped (logged) rather than rejected, so a mangled link still
+// lets the participant take part; the session is then recorded with
+// platform = NULL, the same as a research-team tester.
+const PLATFORMS = new Set(['prolific', 'qualtrics']);
+const PLATFORM_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function cleanPlatformId(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return PLATFORM_ID_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+function parsePlatformInfo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const platform = typeof raw.platform === 'string' ? raw.platform.trim().toLowerCase() : '';
+  const pid = cleanPlatformId(raw.pid);
+  if (!PLATFORMS.has(platform) || !pid) {
+    if (raw.platform || raw.pid) logger.warn({ platform: raw.platform }, 'study /start: ignoring malformed platform info');
+    return null;
+  }
+  return {
+    platform,
+    pid,
+    study_id: cleanPlatformId(raw.study_id),
+    session_id: cleanPlatformId(raw.session_id),
+  };
 }
 
 function generateParticipantCode(studyConfig, experiment) {
@@ -131,16 +157,17 @@ async function pickBalancedExperimentTx(client, studyId, studyConfig) {
   return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
-// Window inside which we treat a same-IP completion as a duplicate attempt.
-const DEDUP_WINDOW_HOURS = 24;
-
 // Start a study session: assign experiment + condition, create participant row.
-// Atomic under load via pg_advisory_xact_lock; rejects same-IP repeats within DEDUP_WINDOW_HOURS.
+// Atomic under load via pg_advisory_xact_lock.
+// No IP address, IP hash, or user agent is stored and there is no same-IP
+// repeat block: per the 2026-10-05 IRB decisions, repeat participation is
+// handled by the recruitment platform (one submission per participant ID).
 // Resolves study by ?slug=... or falls back to the most recently created active study.
 router.post('/start', startLimiter, async (req, res, next) => {
   const client = await db.getClient();
   try {
     const requestedSlug = (req.query.slug || req.body?.slug || '').trim() || null;
+    const platformInfo = parsePlatformInfo(req.body?.platform);
     const resolved = await resolveStudy(requestedSlug);
     if (!resolved) {
       return res.status(404).json({
@@ -157,34 +184,11 @@ router.post('/start', startLimiter, async (req, res, next) => {
       });
     }
 
-    const userAgent = req.get('User-Agent') || null;
-    const ipHash = hashIp(req.ip);
-
     await client.query('BEGIN');
     // Serialize concurrent assignment picks so balance counts remain consistent.
-    // The dedup check runs INSIDE the lock so two simultaneous /start calls from
-    // the same IP can't both pass the check before either completes the insert.
     // Scoping the key per-study lets /start calls on different studies run in
     // parallel instead of serializing through a single global lock.
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, ['study_balance:' + study.id]);
-
-    if (ipHash) {
-      const recent = await client.query(
-        `SELECT 1 FROM study_participants
-         WHERE ip_hash = $1
-           AND study_id = $2
-           AND completed_at IS NOT NULL
-           AND completed_at > NOW() - INTERVAL '${DEDUP_WINDOW_HOURS} hours'
-         LIMIT 1`,
-        [ipHash, study.id]
-      );
-      if (recent.rows.length > 0) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({
-          error: { message: 'You have already completed this study recently. Thank you for your interest.' }
-        });
-      }
-    }
 
     const experiment = await pickBalancedExperimentTx(client, study.id, studyConfig);
     const condition = experiment
@@ -202,14 +206,24 @@ router.post('/start', startLimiter, async (req, res, next) => {
     const code = generateParticipantCode(studyConfig, experiment);
 
     const participant = await client.query(
-      `INSERT INTO study_participants (participant_code, user_agent, ip_hash, study_id)
-       VALUES ($1, $2, $3, $4) RETURNING id, participant_code`,
-      [code, userAgent, ipHash, study.id]
+      `INSERT INTO study_participants (participant_code, study_id)
+       VALUES ($1, $2) RETURNING id, participant_code`,
+      [code, study.id]
     );
     const assignment = await client.query(
       `INSERT INTO study_assignments (participant_id, experiment, condition, study_id)
        VALUES ($1, $2, $3, $4) RETURNING id, experiment, condition, assigned_at`,
       [participant.rows[0].id, experiment, condition, study.id]
+    );
+    // Platform ID goes to its own table, never next to responses. A row is
+    // written for every session (platform NULL for testers) so the PD bonus
+    // has somewhere to live.
+    await client.query(
+      `INSERT INTO study_platform_ids
+         (participant_code, study_id, platform, platform_pid, platform_study_id, platform_session_id)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [code, study.id, platformInfo?.platform ?? null, platformInfo?.pid ?? null,
+        platformInfo?.study_id ?? null, platformInfo?.session_id ?? null]
     );
     await client.query('COMMIT');
 
@@ -220,6 +234,7 @@ router.post('/start', startLimiter, async (req, res, next) => {
       study_title: study.title,
       experiment: assignment.rows[0].experiment,
       condition: assignment.rows[0].condition,
+      platform: platformInfo?.platform ?? null,
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -234,7 +249,7 @@ router.post('/start', startLimiter, async (req, res, next) => {
 router.get('/list', async (req, res, next) => {
   try {
     const result = await db.query(
-      `SELECT slug, title, blurb, estimated_minutes, created_at
+      `SELECT slug, title, blurb, estimated_minutes, estimated_time_label, created_at
        FROM studies WHERE status = 'active'
        ORDER BY created_at DESC`
     );
@@ -522,6 +537,93 @@ router.post('/save', saveLimiter, [
   }
 });
 
+// Payment context for one participant: study completion settings, platform
+// row, and the final (non-snapshot) response payload. Used by /finish and
+// /payment-summary (UVRL-T010).
+async function loadPaymentContext(participantCode) {
+  const result = await db.query(
+    `SELECT s.slug, s.completion_code, s.completion_redirect_url,
+            pi.platform, pi.platform_pid, pi.bonus_cents,
+            (SELECT sr.payload FROM study_responses sr
+              WHERE sr.assignment_id = a.id AND sr.is_snapshot = false
+              ORDER BY sr.submitted_at DESC LIMIT 1) AS payload
+     FROM study_participants p
+     JOIN study_assignments a ON a.participant_id = p.id
+     JOIN studies s ON s.id = a.study_id
+     LEFT JOIN study_platform_ids pi ON pi.participant_code = p.participant_code
+     WHERE p.participant_code = $1
+     ORDER BY a.assigned_at DESC
+     LIMIT 1`,
+    [participantCode]
+  );
+  return result.rows[0] || null;
+}
+
+// Compute the payment summary from the saved round data (server-side, never
+// from client-reported scores) and store bonus_cents on the platform row.
+// Returns null for studies without a `payment` config or with no rounds.
+async function computeAndStorePayment(participantCode, ctx) {
+  const config = getStudyConfig(ctx.slug);
+  if (!config?.payment || !ctx.payload) return null;
+  const bonusCents = config.payment.computeBonusCents(ctx.payload);
+  if (bonusCents === null) return null;
+  await db.query(
+    `UPDATE study_platform_ids SET bonus_cents = $2 WHERE participant_code = $1`,
+    [participantCode, bonusCents]
+  );
+  const baseCents = config.payment.base_cents;
+  return {
+    base_cents: baseCents,
+    bonus_cents: bonusCents,
+    total_cents: baseCents + bonusCents,
+  };
+}
+
+// Completion redirect, only for sessions that arrived with a platform ID and
+// whose study has an admin-set completion code. Otherwise null, and the Done
+// page shows the participant code with no redirect.
+function completionInfo(ctx) {
+  if (!ctx?.platform_pid || !ctx.completion_code) return null;
+  const redirectUrl = buildCompletionUrl(ctx.completion_redirect_url, {
+    code: ctx.completion_code,
+    pid: ctx.platform_pid,
+  });
+  if (!redirectUrl) return null;
+  return { platform: ctx.platform, code: ctx.completion_code, redirect_url: redirectUrl };
+}
+
+// Participant-facing payment summary, shown after the final PD game and
+// before the debrief ("You will see your base, bonus, and total on the screen
+// at the end of the game."). Requires the final response to be saved.
+router.post('/payment-summary', saveLimiter, [
+  body('participant_code').isString().trim().isLength({ min: 6, max: 64 }),
+], async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ error: { message: 'Validation failed', details: errors.array() } });
+    }
+    const { participant_code } = req.body;
+    const ctx = await loadPaymentContext(participant_code);
+    if (!ctx) {
+      return res.status(404).json({ error: { message: 'Participant not found' } });
+    }
+    if (!getStudyConfig(ctx.slug)?.payment) {
+      return res.status(404).json({ error: { message: 'This study has no payment summary' } });
+    }
+    if (!ctx.payload) {
+      return res.status(409).json({ error: { message: 'No study response recorded yet' } });
+    }
+    const summary = await computeAndStorePayment(participant_code, ctx);
+    if (!summary) {
+      return res.status(409).json({ error: { message: 'No game rounds recorded' } });
+    }
+    res.json(summary);
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Mark assignment + participant as completed. Called from the Debrief page's
 // final "Finish" button — NOT from Demographics — so a participant who closes
 // the tab between /save and Debrief is correctly counted as in-progress
@@ -622,10 +724,17 @@ router.post('/finish', saveLimiter, [
     }
 
     await client.query('COMMIT');
+
+    // After the completion commit: final PD bonus (same function as the
+    // on-screen summary) and the platform completion redirect, if any.
+    const ctx = await loadPaymentContext(participant_code);
+    const payment = ctx ? await computeAndStorePayment(participant_code, ctx) : null;
     res.json({
       ok: true,
       already_completed: !firstFinish,
       completed_at,
+      payment,
+      completion: completionInfo(ctx),
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1020,7 +1129,7 @@ router.get('/participants/:code', authenticate, requireRole('admin'), [
 
     const participant = await db.query(
       `SELECT id, participant_code, consent_given_at, demographics,
-              user_agent, ip_hash, completed_at, created_at, updated_at, study_id
+              completed_at, created_at, updated_at, study_id
        FROM study_participants WHERE participant_code = $1`,
       [code]
     );
@@ -1062,10 +1171,169 @@ router.get('/participants/:code', authenticate, requireRole('admin'), [
   }
 });
 
+// ---------------------------------------------------------------------------
+// Admin: recruitment-platform settings, payment CSVs, platform-ID purge
+// (UVRL-T010). Platform IDs are only ever read here, never in the response
+// exports above.
+
+const PURGE_DEFAULT_DAYS = 14;
+// Withdrawal can be requested by platform ID for 7 days after completion, so a
+// purge may never reach inside that window.
+const PURGE_MIN_DAYS = 8;
+const COMPLETION_CODE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+// List every study's completion settings.
+router.get('/panel-settings', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `SELECT slug, title, status, completion_code, completion_redirect_url
+       FROM studies ORDER BY created_at ASC`
+    );
+    res.json({ studies: result.rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Set one study's completion code and redirect template. Send
+// completion_code: null to turn the redirect off. The template must be https
+// and contain {code}.
+router.put('/:slug/panel-settings', authenticate, requireRole('admin'), [
+  param('slug').isString().trim().isLength({ min: 1, max: 64 }),
+  body('completion_code').optional({ nullable: true }).isString().trim()
+    .matches(COMPLETION_CODE_PATTERN).withMessage('Completion code may use letters, numbers, _ and - only'),
+  body('completion_redirect_url').optional().isString().trim()
+    .isLength({ min: 10, max: 500 })
+    .custom((v) => v.startsWith('https://') && v.includes('{code}'))
+    .withMessage('Redirect URL must start with https:// and contain {code}'),
+], async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ error: { message: 'Validation failed', details: errors.array() } });
+    }
+    const sets = [];
+    const params = [req.params.slug];
+    if (Object.prototype.hasOwnProperty.call(req.body, 'completion_code')) {
+      params.push(req.body.completion_code || null);
+      sets.push(`completion_code = $${params.length}`);
+    }
+    if (req.body.completion_redirect_url !== undefined) {
+      params.push(req.body.completion_redirect_url);
+      sets.push(`completion_redirect_url = $${params.length}`);
+    }
+    if (sets.length === 0) {
+      return res.status(400).json({ error: { message: 'Nothing to update' } });
+    }
+    const result = await db.query(
+      `UPDATE studies SET ${sets.join(', ')} WHERE slug = $1
+       RETURNING slug, title, status, completion_code, completion_redirect_url`,
+      params
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: { message: 'Study not found' } });
+    }
+    res.json({ study: result.rows[0] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+async function findStudyBySlug(slug) {
+  const result = await db.query(`SELECT id, slug FROM studies WHERE slug = $1`, [slug]);
+  return result.rows[0] || null;
+}
+
+// Prolific bulk bonus upload: platform_pid,amount (dollars, 2 decimals) for
+// completed sessions that arrived from Prolific with a computed bonus > $0.
+router.get('/:slug/payments/bonuses.csv', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    const study = await findStudyBySlug(req.params.slug);
+    if (!study) return res.status(404).json({ error: { message: 'Study not found' } });
+    const result = await db.query(
+      `SELECT pi.platform_pid, pi.bonus_cents
+       FROM study_platform_ids pi
+       JOIN study_participants p ON p.participant_code = pi.participant_code
+       WHERE pi.study_id = $1
+         AND pi.platform = 'prolific'
+         AND pi.platform_pid IS NOT NULL
+         AND pi.bonus_cents > 0
+         AND p.completed_at IS NOT NULL
+       ORDER BY p.completed_at ASC`,
+      [study.id]
+    );
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename=${study.slug}_prolific_bonuses.csv`);
+    res.write(csvRow(['platform_pid', 'amount']));
+    for (const row of result.rows) {
+      res.write(csvRow([row.platform_pid, formatDollars(row.bonus_cents)]));
+    }
+    res.end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Completed platform IDs, for approving submissions on the platform.
+router.get('/:slug/payments/approvals.csv', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    const study = await findStudyBySlug(req.params.slug);
+    if (!study) return res.status(404).json({ error: { message: 'Study not found' } });
+    const result = await db.query(
+      `SELECT pi.platform, pi.platform_pid, p.completed_at
+       FROM study_platform_ids pi
+       JOIN study_participants p ON p.participant_code = pi.participant_code
+       WHERE pi.study_id = $1
+         AND pi.platform_pid IS NOT NULL
+         AND p.completed_at IS NOT NULL
+       ORDER BY p.completed_at ASC`,
+      [study.id]
+    );
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename=${study.slug}_completed_platform_ids.csv`);
+    res.write(csvRow(['platform', 'platform_pid', 'completed_at']));
+    for (const row of result.rows) {
+      res.write(csvRow([row.platform, row.platform_pid, new Date(row.completed_at).toISOString()]));
+    }
+    res.end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Delete platform-ID rows for sessions completed more than `days` days ago
+// (default 14, minimum 8). Manual only; run after payments are approved.
+router.post('/platform-ids/purge', authenticate, requireRole('admin'), [
+  body('days').optional().isInt({ min: PURGE_MIN_DAYS, max: 3650 }).toInt(),
+], async (req, res, next) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        error: { message: `days must be a whole number of at least ${PURGE_MIN_DAYS}`, details: errors.array() },
+      });
+    }
+    const days = req.body.days ?? PURGE_DEFAULT_DAYS;
+    const result = await db.query(
+      `DELETE FROM study_platform_ids pi
+       USING study_participants p
+       WHERE p.participant_code = pi.participant_code
+         AND p.completed_at IS NOT NULL
+         AND p.completed_at < NOW() - make_interval(days => $1)`,
+      [days]
+    );
+    logger.info({ deleted: result.rowCount, days }, 'study platform IDs purged');
+    res.json({ deleted: result.rowCount, days });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Exposed for unit testing — the route handler is the contract for production
 // callers, these helpers let tests exercise the quota logic without seeding
 // hundreds of rows through HTTP.
 router._test = {
+  parsePlatformInfo,
   pickBalancedConditionTx,
   pickBalancedExperimentTx,
   generateParticipantCode,

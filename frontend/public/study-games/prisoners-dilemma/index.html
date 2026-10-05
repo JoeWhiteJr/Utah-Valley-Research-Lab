@@ -311,10 +311,10 @@
       'In each interview round you have two options: <strong>stay silent</strong> (protect ' +
       'Chris) or <strong>testify</strong> (blame Chris).</p>' +
       '<p>The outcome of each round depends on what you <em>both</em> choose. Penalties are ' +
-      'measured in <strong>years of sentence</strong> — <strong>lower is better</strong>:</p>' +
+      'measured in <strong>years of sentence</strong>, and <strong>lower is better</strong>:</p>' +
       payoffTable() +
       '<p class="muted">You will play a series of games against Chris, each made up of ' +
-      'several rounds. Your sentence adds up across all rounds — try to keep your total as ' +
+      'several rounds. Your sentence adds up across all rounds, so try to keep your total as ' +
       'low as you can. Chris makes real choices too, and you will see them after each round.</p>' +
       '<div class="center" style="margin-top:20px">' +
       '<button class="btn btn-primary" id="start-btn">Begin</button>' +
@@ -351,7 +351,7 @@
       '<div class="card">' +
       '<h2>What do you do?</h2>' +
       '<p class="muted">Chris is being interviewed in another room. Years are added based on ' +
-      'what you both choose — lower is better.</p>' +
+      'what you both choose. Lower is better.</p>' +
       '<div class="choices">' +
       '<button class="btn btn-choice" id="choice-c">Stay Silent<span class="sub">cooperate with Chris</span></button>' +
       '<button class="btn btn-choice" id="choice-b">Testify<span class="sub">blame Chris</span></button>' +
@@ -387,7 +387,7 @@
       '<div class="result">' +
       '<div class="actions-line">You ' +
       (playerCoop ? '<span class="coop">stayed silent</span>' : '<span class="betray">testified</span>') +
-      ' — Chris ' +
+      '; Chris ' +
       (compCoop ? '<span class="coop">stayed silent</span>' : '<span class="betray">testified</span>') +
       '.</div>' +
       '<div>You get <strong>+' + payoff[0] + '</strong> year' + (payoff[0] === 1 ? '' : 's') +
@@ -458,8 +458,8 @@
     h('<div class="card center"><h2>All games complete</h2><p class="muted">Saving your responses…</p></div>');
     sendFinal(function (ok) {
       if (ok) {
-        h('<div class="card center"><h2>All done — thank you!</h2>' +
-          '<p class="muted">Your responses were saved. You will be taken to a few final questions.</p></div>');
+        h('<div class="card center"><h2>All done. Thank you!</h2>' +
+          '<p class="muted">Your responses were saved. You will be taken to the next page.</p></div>');
       } else {
         h('<div class="card center"><h2>All games complete</h2>' +
           '<div class="error-box" style="margin-bottom:14px">We could not save your responses. ' +

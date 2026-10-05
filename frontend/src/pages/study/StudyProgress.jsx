@@ -1,26 +1,26 @@
 // Progress indicator shown above each step except `game` (iframe owns the
 // viewport) and `done` (terminal celebratory state).
 
-const STEP_INDEX = {
-  landing: 1,
-  consent: 2,
-  game: 3,
-  demographics: 4,
-  debrief: 5,
-}
+import { useStudyStore } from '../../store/studyStore'
+import { stepOrderFor } from './constants'
+
 
 const STEP_LABEL = {
   landing: 'Welcome',
   consent: 'Informed Consent',
   game: 'Task',
   demographics: 'Quick Survey',
+  payment: 'Your Payment',
   debrief: 'Debrief',
 }
 
-const TOTAL_STEPS = 5
-
 export default function StudyProgress({ step }) {
-  const current = STEP_INDEX[step]
+  // Step numbering follows the study's own order (PD asks the background
+  // questions before the game, EJ after it).
+  const experiment = useStudyStore((s) => s.experiment)
+  const order = stepOrderFor(experiment)
+  const TOTAL_STEPS = order.length
+  const current = order.indexOf(step) + 1
   if (!current) return null
   const pct = Math.round((current / TOTAL_STEPS) * 100)
 

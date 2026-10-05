@@ -77,3 +77,37 @@ describe('StudyConsent Decline ConfirmDialog', () => {
     expect(submitConsentSpy).not.toHaveBeenCalled()
   })
 })
+
+describe('StudyConsent IRB text per study', () => {
+  beforeEach(() => {
+    resetStore()
+  })
+
+  it('EJ consent: panel-only draft text, Dr. Witt + Office of Research, no student/credit wording', () => {
+    render(<StudyConsent />)
+    expect(screen.getByText('A Study of Decision-Making in Short Online Tasks')).toBeInTheDocument()
+    expect(screen.getByText(/You will receive/).textContent).toMatch(/\$3\.00, paid through Prolific/)
+    expect(screen.getAllByText('Phillip.Witt@uvu.edu').length).toBeGreaterThan(0)
+    expect(screen.getByText(/801-863-8000, extension 4900/)).toBeInTheDocument()
+    expect(screen.getByText(/is your consent to take part/)).toBeInTheDocument()
+    expect(screen.getByText('I am at least 18 years old and I agree to participate in this study.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'I agree, start the task' })).toBeInTheDocument()
+    const text = document.body.textContent
+    expect(text).not.toMatch(/student|credit|instructor|gift card|anonymous|DRAFT|david\.benson/i)
+    expect(text).not.toMatch(/\u2014/)
+  })
+
+  it('PD consent: PD draft with $6.00 base + bonus, continuing-is-consent statement', () => {
+    resetStore({ experiment: 'iterated_pd', condition: 'Low 100% Cooperate' })
+    render(<StudyConsent />)
+    expect(screen.getAllByText('Decision-Making in Repeated Business Interactions').length).toBeGreaterThan(0)
+    expect(screen.getByText(/\$6\.00, the same for everyone/)).toBeInTheDocument()
+    expect(screen.getByText(/and continuing means that you consent to participate/)).toBeInTheDocument()
+    expect(screen.getByText('I am at least 18 years old and I agree to participate')).toBeInTheDocument()
+    expect(screen.getByText(/play a series of short strategy games with a partner named Chris/)).toBeInTheDocument()
+    const text = document.body.textContent
+    expect(text).not.toMatch(/Festinger|treasure chests/)
+    expect(text).not.toMatch(/student|credit|instructor|gift card|anonymous/i)
+    expect(text).not.toMatch(/\u2014/)
+  })
+})

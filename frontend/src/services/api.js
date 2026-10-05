@@ -555,7 +555,13 @@ export const studyApi = {
   // slug is optional; when null the backend uses the most recently created active study.
   // Body MUST be {} (not null) — express body-parser runs in strict mode and rejects
   // bare JSON `null` with a 400, surfacing as a generic "Internal server error" to participants.
-  start: (slug = null) => api.post('/study/start', {}, { params: slug ? { slug } : undefined }),
+  // `platform` = { platform, pid, study_id, session_id } from the Prolific /
+  // Qualtrics link (see pages/study/platformParams.js), or null for testers.
+  start: (slug = null, platform = null) =>
+    api.post('/study/start', platform ? { platform } : {}, { params: slug ? { slug } : undefined }),
+  // PD: base + bonus + total computed server-side from the saved rounds.
+  paymentSummary: (participant_code) =>
+    api.post('/study/payment-summary', { participant_code }),
   // The /consent endpoint is reused for the initial consent submit AND the
   // post-game demographics submit. Body shape decides which:
   //   { consented: true, demographics: null } → stamps consent_given_at
@@ -592,6 +598,13 @@ export const studyApi = {
   getParticipant: (code) => api.get(`/study/participants/${code}`),
   funnel: (slug) => api.get(`/study/${encodeURIComponent(slug)}/funnel`),
   limitHits: (slug) => api.get(`/study/${encodeURIComponent(slug)}/limit-hits`),
+  // Admin: recruitment-platform completion settings, payment CSVs, ID purge.
+  panelSettings: () => api.get('/study/panel-settings'),
+  updatePanelSettings: (slug, body) =>
+    api.put(`/study/${encodeURIComponent(slug)}/panel-settings`, body),
+  paymentCsvUrl: (slug, kind) =>
+    `${API_URL}/study/${encodeURIComponent(slug)}/payments/${kind}.csv`,
+  purgePlatformIds: (days) => api.post('/study/platform-ids/purge', days ? { days } : {}),
 }
 
 export default api
