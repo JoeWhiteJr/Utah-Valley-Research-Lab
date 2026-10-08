@@ -81,7 +81,7 @@ function EjConsentBody() {
         If you do not wish to take part, simply close this page or click &quot;Decline.&quot; Your standing with Prolific (or your Qualtrics panel) is not affected by this choice.
       </Field>
       <Field label="Confidentiality">
-        Your responses are confidential. We do not collect your name or email address. Your responses are stored under a random participant code. Prolific (or Qualtrics) passes us your platform ID (not your name) so that we can approve your payment; we store it apart from your responses and remove it from our data after your payment is approved. Your IP address is not stored with your responses. Prolific (or Qualtrics) keeps your account information under its own privacy policy. Data are kept on password-protected, access-restricted storage for 5 years after the study is completed and then permanently deleted, and may be used by the research team in future research during that time. All reports present only combined, group-level results.
+        Your responses are confidential. We do not collect your name or email address. Your responses are stored under a random participant code. Prolific (or Qualtrics) passes us your platform ID (not your name) so that we can approve your payment and handle any withdrawal request; we store it apart from your responses and delete it once your payment is complete and the 7-day withdrawal window has closed. Your IP address is not stored with your responses. Prolific (or Qualtrics) keeps your account information under its own privacy policy. Data are kept on password-protected, access-restricted storage for 5 years after the study is completed and then permanently deleted, and may be used by the research team in future research during that time. All reports present only combined, group-level results.
       </Field>
       <Field label="Person to Contact">
         If you have questions about the research, contact the Principal Investigator, Phillip Witt, at 801-863-7327 or <Mail to={PI_EMAIL} />.
@@ -178,7 +178,7 @@ function PdConsentBody() {
 export function consentTitleFor(experiment) {
   return isPdExperiment(experiment)
     ? { title: 'Decision-Making in Repeated Business Interactions' }
-    : { title: 'A Study of Decision-Making in Short Online Tasks' }
+    : { title: 'Decision-Making in Short Online Tasks' }
 }
 
 // Check-box label, verbatim from each draft (the PD draft quotes it without

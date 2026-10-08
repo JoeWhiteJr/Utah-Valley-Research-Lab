@@ -6,7 +6,7 @@ priority: high
 type: fix
 owner: joe
 created: 2026-09-30
-updated: 2026-10-05
+updated: 2026-10-08
 related-pr:
 related-tickets: [UVRL-T007, EJ-T003]
 assigned-team: [Builder]
@@ -90,6 +90,19 @@ Per the "Follow-up decisions" in DECISIONS_2026-10-05.md:
   new nullable `studies.estimated_time_label` ("10 to 15 minutes" /
   "10 to 25 minutes") shown on /participate cards, falling back to
   `estimated_minutes`.
+
+### 2026-10-08: re-synced after Jared's review (lab-project-docs 655bad6)
+
+- EJ title "Decision-Making in Short Online Tasks" (no "A Study of") on consent
+  and debrief.
+- Platform-ID wording: held for payment and withdrawal requests, deleted once
+  payment is complete and the 7-day withdrawal window has closed (EJ consent +
+  debrief).
+- PD debrief "Your version" line now "schedule (x); serious|minor scenario";
+  placeholders match the new draft brackets.
+- 049: PD listing blurb drops the website link (guard also matches the earlier
+  049 text).
+- Career Choice in-game demographics left unchanged pending Joe's decision.
 
 ## Retrospective
 

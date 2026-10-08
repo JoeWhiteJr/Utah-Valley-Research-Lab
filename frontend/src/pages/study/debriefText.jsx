@@ -35,18 +35,14 @@ function Bullets({ children }) {
 // Condition strings look like "Low 50% Alternating" (see
 // backend/src/research-studies/prisoners-dilemma.js). The draft labels the
 // schedules (a)/(b)/(c) and the stakes framing serious/minor.
-const PD_SCHEDULE_LABELS = {
-  Cooperate: '(a), Chris stayed silent every round',
-  Alternating: '(b), Chris alternated between staying silent and testifying every round',
-  Static: '(c), Chris stayed silent for the first 4 rounds and testified for the last 4 rounds of each game',
-}
+const PD_SCHEDULE_LABELS = { Cooperate: '(a)', Alternating: '(b)', Static: '(c)' }
 const PD_STAKES_LABELS = { High: 'serious', Low: 'minor' }
 
 export function describePdVersion(condition) {
   const match = /^(Low|High) \d+% (Cooperate|Alternating|Static)$/.exec(condition || '')
   if (!match) return null
   const [, stakes, schedule] = match
-  return `Schedule ${PD_SCHEDULE_LABELS[schedule]}. Scenario version: ${PD_STAKES_LABELS[stakes]}.`
+  return `schedule ${PD_SCHEDULE_LABELS[schedule]}; ${PD_STAKES_LABELS[stakes]} scenario`
 }
 
 function PdDebriefBody({ condition, participantCode }) {
@@ -87,7 +83,7 @@ function PdDebriefBody({ condition, participantCode }) {
         </p>
         <p>
           <strong>Your version:</strong>{' '}
-          {version || '[the study website shows your schedule, (a), (b), or (c), and your scenario version, serious or minor]'}
+          {version || '[schedule (a), (b), or (c); serious or minor scenario]'}
         </p>
       </Section>
 
@@ -102,7 +98,7 @@ function PdDebriefBody({ condition, participantCode }) {
           <li>Your answers are confidential. They are stored under a random participant code, without your name or email. Your platform ID is used only to pay you; it is stored apart from your answers and removed from our analysis files after payment is approved.</li>
           <li>
             <strong>If you would like your data removed</strong> now that you know the full purpose, email Dr. Phillip Witt (<Mail to={PI_EMAIL} />) within 7 days with your participant code,{' '}
-            <strong className="font-mono select-all">{participantCode || '[the study website shows your participant code here]'}</strong>, or your platform ID. Your answers will be deleted and never analyzed. After 7 days, your data may already be in combined (aggregate) files. <strong>Because you have already completed the study, withdrawing does not affect your payment.</strong>
+            <strong className="font-mono select-all">{participantCode || '[participant code]'}</strong>, or your platform ID. Your answers will be deleted and never analyzed. After 7 days, your data may already be in combined (aggregate) files. <strong>Because you have already completed the study, withdrawing does not affect your payment.</strong>
           </li>
         </Bullets>
         <p>
@@ -207,7 +203,7 @@ function EjDebriefBody({ experiment }) {
 
       <Section title="Your data and your choices">
         <Bullets>
-          <li>Your responses are confidential. They are stored under a random participant code, with no name or email address. Your platform ID is stored apart from your responses, used only to approve your payment, and removed from our data after payment is approved.</li>
+          <li>Your responses are confidential. They are stored under a random participant code, with no name or email address. Your platform ID is stored apart from your responses, used only for your payment and any withdrawal request, and deleted once your payment is complete and the 7-day withdrawal window has closed.</li>
           <li><strong>If you would like to withdraw your data,</strong> email <Mail to={PI_EMAIL} /> within <strong>7 days</strong> with your participant code (shown on the next screen) or your platform ID. You do not need to give a reason. By reaching this page you have completed the study, so withdrawing your data does not change your payment. After 7 days, your data may already be in combined analysis files and cannot be removed.</li>
           <li>Combined results will be posted on the lab website when published.</li>
         </Bullets>
@@ -251,7 +247,7 @@ export function debriefTitleFor(experiment) {
     }
     : {
       heading: 'Thank You for Participating',
-      subtitle: 'A Study of Decision-Making in Short Online Tasks',
+      subtitle: 'Decision-Making in Short Online Tasks',
       continueLabel: 'Continue: get my completion code and return to Prolific',
     }
 }

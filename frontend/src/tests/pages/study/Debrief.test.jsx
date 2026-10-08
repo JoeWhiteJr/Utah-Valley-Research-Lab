@@ -178,7 +178,7 @@ describe('StudyDebrief IRB text per study', () => {
     render(<StudyDebrief />)
     expect(screen.getByRole('heading', { name: 'Debriefing' })).toBeInTheDocument()
     expect(screen.getByText(/Chris was a computer program, not a person\./)).toBeInTheDocument()
-    expect(screen.getByText(/Schedule \(b\).*Scenario version: serious\./)).toBeInTheDocument()
+    expect(screen.getByText(/schedule \(b\); serious scenario/)).toBeInTheDocument()
     expect(screen.getByText('PD_abc123')).toBeInTheDocument()
     expect(screen.getByText(/You will receive the \$6\.00 base payment/)).toBeInTheDocument()
     const text = document.body.textContent

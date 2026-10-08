@@ -18,9 +18,13 @@
 ALTER TABLE studies ADD COLUMN IF NOT EXISTS estimated_time_label TEXT;
 
 UPDATE studies
-SET blurb = 'Researchers at Utah Valley University are studying how people make decisions in repeated interactions. You will answer a few background questions, read a short, made-up business scenario, and then play a series of short strategy games with a partner on the research team''s study website (https://utahvalleyresearchlab.com). Some details of the game are explained at the end. A laptop or desktop computer is required. Participation is voluntary, and you may stop at any time.'
+SET blurb = 'Researchers at Utah Valley University are studying how people make decisions in repeated interactions. You will answer a few background questions, read a short, made-up business scenario, and then play a series of short strategy games with a partner on the research team''s study website. Some details of the game are explained at the end. A laptop or desktop computer is required. Participation is voluntary, and you may stop at any time.'
 WHERE slug = 'prisoners-dilemma'
-  AND blurb = 'An interactive decision-making study where you play a series of short strategy games against a computer partner. Anonymous — no name or email collected. About 10–25 minutes depending on your assigned version.';
+  AND blurb IN (
+    'An interactive decision-making study where you play a series of short strategy games against a computer partner. Anonymous — no name or email collected. About 10–25 minutes depending on your assigned version.',
+    -- earlier draft of this migration (before the 2026-10-08 listing revision)
+    'Researchers at Utah Valley University are studying how people make decisions in repeated interactions. You will answer a few background questions, read a short, made-up business scenario, and then play a series of short strategy games with a partner on the research team''s study website (https://utahvalleyresearchlab.com). Some details of the game are explained at the end. A laptop or desktop computer is required. Participation is voluntary, and you may stop at any time.'
+  );
 
 UPDATE studies
 SET blurb = 'Researchers at Utah Valley University are studying how people make decisions during short online tasks. You will complete one short task (a simple game, a set of hypothetical job descriptions, or a short card-memory task) and answer a few questions about yourself. Some details about the task will be explained at the end. A laptop or desktop computer is required; phones and tablets cannot be used.'

@@ -85,7 +85,7 @@ describe('StudyConsent IRB text per study', () => {
 
   it('EJ consent: panel-only draft text, Dr. Witt + Office of Research, no student/credit wording', () => {
     render(<StudyConsent />)
-    expect(screen.getByText('A Study of Decision-Making in Short Online Tasks')).toBeInTheDocument()
+    expect(screen.getByText('Decision-Making in Short Online Tasks')).toBeInTheDocument()
     expect(screen.getByText(/You will receive/).textContent).toMatch(/\$3\.00, paid through Prolific/)
     expect(screen.getAllByText('Phillip.Witt@uvu.edu').length).toBeGreaterThan(0)
     expect(screen.getByText(/801-863-8000, extension 4900/)).toBeInTheDocument()
