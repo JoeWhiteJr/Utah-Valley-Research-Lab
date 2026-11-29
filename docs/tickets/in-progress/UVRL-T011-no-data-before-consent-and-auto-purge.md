@@ -32,7 +32,7 @@ days after the session. The site did neither:
 - [x] Hourly job (`services/studyRetention.js`, started in `index.js`) for studies with `data_retention_days` (PD = 30): deletes unfinished sessions older than 30 days outright, and the platform-ID row of sessions completed over 30 days ago.
 - [x] EJ (no `data_retention_days`) is untouched by the automatic purge.
 - [x] Frontend tests pass (204/204).
-- [ ] Backend tests pass in CI (no local Postgres on Joe's WSL box).
+- [x] Backend tests pass in CI (run 46230587008). CI Lint fails on 8 pre-existing frontend warnings in untouched files.
 
 ## Notes
 
