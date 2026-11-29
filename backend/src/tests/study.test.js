@@ -22,6 +22,11 @@ async function insertUnconsented() {
      SELECT $1, id FROM studies WHERE slug = 'effort-justification'`,
     [code]
   );
+  await db.query(
+    `INSERT INTO study_assignments (participant_id, experiment, condition, study_id)
+     SELECT id, 'treasure_hunt', 'BASELINE', study_id FROM study_participants WHERE participant_code = $1`,
+    [code]
+  );
   return code;
 }
 
@@ -1440,10 +1445,12 @@ describe('Study API', () => {
         completed: afterTotals.completed - beforeTotals.completed,
       };
 
-      // Exact deltas: p1+p2+p3 → 3 landed; p2+p3 → 2 consented; p2+p3 → 2 responded;
-      // only p3 sent demographics + finished → 1 demographics, 1 completed.
+      // Exact deltas: sessions are created at consent (nothing is saved
+      // before it), so p1+p2+p3 → 3 landed AND 3 consented; p2+p3 → 2
+      // responded; only p3 sent demographics + finished → 1 demographics,
+      // 1 completed.
       expect(delta.landed).toBe(3);
-      expect(delta.consented).toBe(2);
+      expect(delta.consented).toBe(3);
       expect(delta.responded).toBe(2);
       expect(delta.demographics).toBe(1);
       expect(delta.completed).toBe(1);
