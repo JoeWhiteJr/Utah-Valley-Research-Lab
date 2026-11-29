@@ -1,17 +1,18 @@
 // Consent screen. The text itself lives in consentText.jsx, transcribed from
-// the fall 2026 IRB drafts (one version per study, keyed by experiment).
+// the fall 2026 IRB drafts (one version per study, chosen by study slug).
 
 import { useEffect, useRef, useState } from 'react'
 import { useStudyStore } from '../../store/studyStore'
 import Button from '../../components/Button'
 import ConfirmDialog from '../../components/ConfirmDialog'
-import { MIN_CONSENT_TIME_MS } from './constants'
+import { MIN_CONSENT_TIME_MS, consentExperimentFor } from './constants'
 import { CONSENT_HEADER, ConsentText, ConsentFooterNote, consentCheckboxLabel, consentTitleFor } from './consentText'
 
 const HONEYPOT_OOPS = 'Something went wrong. Please refresh this page and try again.'
 
 export default function StudyConsent() {
-  const { submitConsent, loading, error, experiment } = useStudyStore()
+  const { submitConsent, loading, error, study_slug } = useStudyStore()
+  const experiment = consentExperimentFor(study_slug)
   const { title } = consentTitleFor(experiment)
   const [agreed, setAgreed] = useState(false)
   const [honeypot, setHoneypot] = useState('')

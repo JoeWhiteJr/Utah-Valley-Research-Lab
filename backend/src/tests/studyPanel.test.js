@@ -7,6 +7,14 @@ const { app } = require('../index');
 const db = require('../config/database');
 const { createTestUser } = require('./testHelper');
 
+// POST /start body: consent plus a ticket old enough to pass the consent
+// read-time gate (nothing is saved before consent; PD IRB rev. 2026-11-28).
+const { makeConsentTicket } = require('../services/consentTicket');
+const TICKET_AGE_MS = 10000;
+function consented(slug = 'effort-justification', extra = {}) {
+  return { consented: true, consent_ticket: makeConsentTicket(slug, Date.now() - TICKET_AGE_MS), ...extra };
+}
+
 const PROLIFIC_PID = '5f1a2b3c4d5e6f7a8b9c0d1e';
 const PROLIFIC_STUDY = '60aa11bb22cc33dd44ee55ff';
 const PROLIFIC_SESSION = 'sess_123abc';
@@ -22,7 +30,7 @@ async function cleanup() {
 // Start + consent + final save for a PD session. Returns participant_code.
 async function playPdSession({ ip, platform, games }) {
   const start = await request(app)
-    .post('/api/study/start?slug=prisoners-dilemma')
+    .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
     .set('X-Forwarded-For', ip)
     .send(platform ? { platform } : {});
   expect(start.status).toBe(201);
@@ -70,7 +78,7 @@ describe('Study panel integration (UVRL-T010)', () => {
   describe('platform ID intake on /start', () => {
     it('stores a Prolific ID only in study_platform_ids', async () => {
       const res = await request(app)
-        .post('/api/study/start?slug=prisoners-dilemma')
+        .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
         .set('X-Forwarded-For', '10.77.0.1')
         .send({ platform: { platform: 'prolific', pid: PROLIFIC_PID, study_id: PROLIFIC_STUDY, session_id: PROLIFIC_SESSION } });
       expect(res.status).toBe(201);
@@ -90,7 +98,7 @@ describe('Study panel integration (UVRL-T010)', () => {
 
     it('accepts a Qualtrics Panels ID', async () => {
       const res = await request(app)
-        .post('/api/study/start?slug=prisoners-dilemma')
+        .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
         .set('X-Forwarded-For', '10.77.0.2')
         .send({ platform: { platform: 'qualtrics', pid: 'R_abc123XYZ' } });
       expect(res.status).toBe(201);
@@ -100,7 +108,7 @@ describe('Study panel integration (UVRL-T010)', () => {
 
     it('still starts a session without a platform ID (testers): platform NULL', async () => {
       const res = await request(app)
-        .post('/api/study/start?slug=prisoners-dilemma')
+        .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
         .set('X-Forwarded-For', '10.77.0.3')
         .send({});
       expect(res.status).toBe(201);
@@ -111,7 +119,7 @@ describe('Study panel integration (UVRL-T010)', () => {
 
     it('drops malformed platform info instead of rejecting the participant', async () => {
       const res = await request(app)
-        .post('/api/study/start?slug=prisoners-dilemma')
+        .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
         .set('X-Forwarded-For', '10.77.0.4')
         .send({ platform: { platform: 'prolific', pid: '<script>' } });
       expect(res.status).toBe(201);
@@ -141,7 +149,7 @@ describe('Study panel integration (UVRL-T010)', () => {
 
     it('409s before the final response is saved', async () => {
       const start = await request(app)
-        .post('/api/study/start?slug=prisoners-dilemma')
+        .post('/api/study/start?slug=prisoners-dilemma').send(consented('prisoners-dilemma'))
         .set('X-Forwarded-For', '10.77.0.11')
         .send({});
       const res = await request(app).post('/api/study/payment-summary').send({ participant_code: start.body.participant_code });
@@ -182,7 +190,7 @@ describe('Study panel integration (UVRL-T010)', () => {
     });
 
     it('EJ has no payment summary', async () => {
-      const start = await request(app).post('/api/study/start?slug=effort-justification').set('X-Forwarded-For', '10.77.0.13').send({});
+      const start = await request(app).post('/api/study/start?slug=effort-justification').send(consented('effort-justification')).set('X-Forwarded-For', '10.77.0.13').send({});
       const res = await request(app).post('/api/study/payment-summary').send({ participant_code: start.body.participant_code });
       expect(res.status).toBe(404);
     });
@@ -316,6 +324,136 @@ describe('Study panel integration (UVRL-T010)', () => {
         .set('Authorization', `Bearer ${researcherToken}`)
         .send({});
       expect(res.status).toBe(403);
+    });
+  });
+  describe('nothing saved before consent (PD IRB rev. 2026-11-28)', () => {
+    const countPd = async () => (await db.query(
+      `SELECT COUNT(*)::int AS n FROM study_participants p JOIN studies s ON s.id = p.study_id
+       WHERE s.slug = 'prisoners-dilemma'`
+    )).rows[0].n;
+
+    it('GET /begin returns the title and a consent ticket and writes no rows', async () => {
+      const before = await countPd();
+      const res = await request(app).get('/api/study/begin?slug=prisoners-dilemma');
+      expect(res.status).toBe(200);
+      expect(res.body.study_slug).toBe('prisoners-dilemma');
+      expect(res.body.study_title).toBeTruthy();
+      expect(typeof res.body.consent_ticket).toBe('string');
+      expect(await countPd()).toBe(before);
+    });
+
+    it('POST /start refuses without consent and writes no rows', async () => {
+      const before = await countPd();
+      const res = await request(app)
+        .post('/api/study/start?slug=prisoners-dilemma')
+        .send({ platform: { platform: 'prolific', pid: PROLIFIC_PID } });
+      expect(res.status).toBe(400);
+      expect(await countPd()).toBe(before);
+    });
+
+    it('POST /start refuses a ticket issued under CONSENT_MIN_SECONDS ago', async () => {
+      const before = await countPd();
+      const res = await request(app)
+        .post('/api/study/start?slug=prisoners-dilemma')
+        .send({ consented: true, consent_ticket: makeConsentTicket('prisoners-dilemma') });
+      expect(res.status).toBe(403);
+      expect(res.body.error.message).toMatch(/too quickly/i);
+      expect(await countPd()).toBe(before);
+    });
+
+    it('POST /start refuses a forged, expired, or other-study ticket', async () => {
+      const forged = makeConsentTicket('prisoners-dilemma', Date.now() - 10000).slice(0, -2) + 'xx';
+      const expired = makeConsentTicket('prisoners-dilemma', Date.now() - 2 * 24 * 60 * 60 * 1000);
+      const otherStudy = makeConsentTicket('effort-justification', Date.now() - 10000);
+      for (const ticket of [forged, expired, otherStudy, 'garbage']) {
+        const res = await request(app)
+          .post('/api/study/start?slug=prisoners-dilemma')
+          .send({ consented: true, consent_ticket: ticket });
+        expect(res.status).toBe(400);
+      }
+    });
+
+    it('POST /start stamps consent_given_at on the new row', async () => {
+      const res = await request(app)
+        .post('/api/study/start?slug=prisoners-dilemma')
+        .send(consented('prisoners-dilemma'));
+      expect(res.status).toBe(201);
+      const row = await db.query(
+        'SELECT consent_given_at FROM study_participants WHERE participant_code = $1',
+        [res.body.participant_code]
+      );
+      expect(row.rows[0].consent_given_at).not.toBeNull();
+    });
+  });
+
+  describe('automatic retention purge (services/studyRetention)', () => {
+    const { purgeExpiredStudyData } = require('../services/studyRetention');
+    const exists = async (table, code) => (await db.query(
+      `SELECT 1 FROM ${table} WHERE participant_code = $1`, [code]
+    )).rows.length === 1;
+    const startPd = async (pid) => {
+      const res = await request(app)
+        .post('/api/study/start?slug=prisoners-dilemma')
+        .send(consented('prisoners-dilemma', { platform: { platform: 'prolific', pid } }));
+      expect(res.status).toBe(201);
+      return res.body.participant_code;
+    };
+    const age = (code, column, days) => db.query(
+      `UPDATE study_participants SET ${column} = NOW() - make_interval(days => $2) WHERE participant_code = $1`,
+      [code, days]
+    );
+
+    it('deletes unfinished PD sessions older than 30 days entirely, keeps newer ones', async () => {
+      const oldCode = await playPdSession({
+        ip: '10.77.0.40', platform: { platform: 'prolific', pid: 'RETOLD0000000000000001' }, games: COOPERATIVE_GAMES,
+      });
+      await age(oldCode, 'created_at', 31);
+      const newCode = await startPd('RETNEW0000000000000001');
+      await age(newCode, 'created_at', 29);
+
+      await purgeExpiredStudyData();
+
+      expect(await exists('study_participants', oldCode)).toBe(false);
+      expect(await exists('study_platform_ids', oldCode)).toBe(false);
+      const leftovers = await db.query(
+        `SELECT COUNT(*)::int AS n FROM study_responses r JOIN study_assignments a ON a.id = r.assignment_id
+         JOIN study_participants p ON p.id = a.participant_id WHERE p.participant_code = $1`,
+        [oldCode]
+      );
+      expect(leftovers.rows[0].n).toBe(0);
+      expect(await exists('study_participants', newCode)).toBe(true);
+      expect(await exists('study_platform_ids', newCode)).toBe(true);
+    });
+
+    it('drops only the platform ID of PD sessions completed over 30 days ago', async () => {
+      const oldCode = await playPdSession({
+        ip: '10.77.0.41', platform: { platform: 'prolific', pid: 'RETDONE000000000000001' }, games: COOPERATIVE_GAMES,
+      });
+      await request(app).post('/api/study/finish').send({ participant_code: oldCode });
+      await age(oldCode, 'completed_at', 31);
+      const recentCode = await playPdSession({
+        ip: '10.77.0.42', platform: { platform: 'prolific', pid: 'RETDONE000000000000002' }, games: COOPERATIVE_GAMES,
+      });
+      await request(app).post('/api/study/finish').send({ participant_code: recentCode });
+      await age(recentCode, 'completed_at', 10);
+
+      await purgeExpiredStudyData();
+
+      expect(await exists('study_participants', oldCode)).toBe(true);
+      expect(await exists('study_platform_ids', oldCode)).toBe(false);
+      expect(await exists('study_platform_ids', recentCode)).toBe(true);
+    });
+
+    it('leaves studies without data_retention_days (EJ) alone', async () => {
+      const res = await request(app)
+        .post('/api/study/start?slug=effort-justification')
+        .send(consented('effort-justification'));
+      const code = res.body.participant_code;
+      await age(code, 'created_at', 365);
+
+      await purgeExpiredStudyData();
+
+      expect(await exists('study_participants', code)).toBe(true);
     });
   });
 });

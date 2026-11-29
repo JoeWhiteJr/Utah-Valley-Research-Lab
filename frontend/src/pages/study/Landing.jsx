@@ -54,7 +54,7 @@ export default function StudyLanding() {
           Begin Study
         </Button>
         <p className="mt-4 text-xs text-text-secondary dark:text-gray-500">
-          By clicking &ldquo;Begin Study&rdquo; you will be assigned to a short task. You can stop at any time by closing this tab.
+          Clicking &ldquo;Begin Study&rdquo; shows the consent form. Nothing is saved unless you agree. You can stop at any time by closing this tab.
         </p>
       </div>
     </div>

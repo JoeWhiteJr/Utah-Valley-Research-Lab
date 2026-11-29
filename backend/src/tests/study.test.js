@@ -4,6 +4,27 @@ const db = require('../config/database');
 const studyRouter = require('../routes/study');
 const { createTestUser } = require('./testHelper');
 
+// POST /start body: consent plus a ticket old enough to pass the consent
+// read-time gate (nothing is saved before consent; PD IRB rev. 2026-11-28).
+const { makeConsentTicket } = require('../services/consentTicket');
+const TICKET_AGE_MS = 10000;
+function consented(slug = 'effort-justification', extra = {}) {
+  return { consented: true, consent_ticket: makeConsentTicket(slug, Date.now() - TICKET_AGE_MS), ...extra };
+}
+
+// A participant row with no consent stamped. /start can no longer create one;
+// only sessions from before 2026-11-28 look like this, and the /consent and
+// /finish gates still guard them.
+async function insertUnconsented() {
+  const code = `TH_legacy_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  await db.query(
+    `INSERT INTO study_participants (participant_code, study_id)
+     SELECT $1, id FROM studies WHERE slug = 'effort-justification'`,
+    [code]
+  );
+  return code;
+}
+
 describe('Study API', () => {
   let adminToken;
   let researcherToken;
@@ -60,7 +81,7 @@ describe('Study API', () => {
 
     it('returns study metadata in the response', async () => {
       const res = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.202');
       expect(res.status).toBe(201);
       expect(res.body.study_slug).toBe('effort-justification');
@@ -92,7 +113,7 @@ describe('Study API', () => {
 
   describe('POST /api/study/start', () => {
     it('creates a participant + assignment with a known experiment + condition', async () => {
-      const res = await request(app).post('/api/study/start');
+      const res = await request(app).post('/api/study/start').send(consented());
       expect(res.status).toBe(201);
       expect(res.body).toHaveProperty('participant_code');
       expect(res.body).toHaveProperty('assignment_id');
@@ -105,7 +126,7 @@ describe('Study API', () => {
       const N = 12;
       const counts = { treasure_hunt: 0, career_choice: 0, pattern_memory: 0 };
       for (let i = 0; i < N; i++) {
-        const res = await request(app).post('/api/study/start');
+        const res = await request(app).post('/api/study/start').send(consented());
         expect(res.status).toBe(201);
         counts[res.body.experiment]++;
       }
@@ -125,7 +146,7 @@ describe('Study API', () => {
     // from starting the task. .optional({ nullable: true }) is the fix.
     it('accepts consented:true with demographics:null (initial consent submit shape)', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.150');
       const code = start.body.participant_code;
       await db.query(
@@ -142,7 +163,7 @@ describe('Study API', () => {
     });
 
     it('records consent and a final save without marking complete; /finish sets completed_at', async () => {
-      const start = await request(app).post('/api/study/start');
+      const start = await request(app).post('/api/study/start').send(consented());
       const code = start.body.participant_code;
 
       // Backdate created_at past the CONSENT_MIN_SECONDS server-side gate so
@@ -205,7 +226,7 @@ describe('Study API', () => {
 
     it('rejects /save when payload is not an object', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.150');
       const code = start.body.participant_code;
       const res = await request(app)
@@ -223,10 +244,7 @@ describe('Study API', () => {
   // call.
   describe('Quota-poisoning defences (P0)', () => {
     it('/finish returns 403 "Consent not recorded" when participant has no consent yet', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.180');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // Skip /consent entirely. /save would also fail the gate, but a bot
       // could in principle call /finish directly after /start.
@@ -246,7 +264,7 @@ describe('Study API', () => {
 
     it('/finish returns 403 "No study response recorded" when consent exists but no /save happened', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.181');
       const code = start.body.participant_code;
 
@@ -275,10 +293,7 @@ describe('Study API', () => {
     });
 
     it('/consent stamps consent_given_at only when consented:true is sent', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.182');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // Backdate so PR-5's CONSENT_MIN_SECONDS gate doesn't fire.
       await db.query(
@@ -294,10 +309,7 @@ describe('Study API', () => {
     });
 
     it('/consent returns 409 when called with demographics but no prior consent', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.183');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // Backdate so PR-5's CONSENT_MIN_SECONDS gate doesn't fire — we want
       // to exercise PR-1's 409 path, not the timing gate.
@@ -326,7 +338,7 @@ describe('Study API', () => {
 
     it('/consent accepts demographics-only payload after consent is already stamped', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.184');
       const code = start.body.participant_code;
 
@@ -360,10 +372,7 @@ describe('Study API', () => {
   // and /consent advisory lock.
   describe('Cycle-3 write-side security fixes (P0)', () => {
     it('does not write demographics on the /consent 409 path', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.200');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       await db.query(
         "UPDATE study_participants SET created_at = NOW() - INTERVAL '10 seconds' WHERE participant_code = $1",
@@ -423,7 +432,7 @@ describe('Study API', () => {
 
     it('serializes concurrent /consent calls for the same participant', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.201');
       const code = start.body.participant_code;
 
@@ -461,10 +470,7 @@ describe('Study API', () => {
 
   describe('Server-side consent min-time enforcement', () => {
     it('rejects /consent with 403 when called < CONSENT_MIN_SECONDS after /start', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.160');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // No backdating: the participant row is fresh, so the gate triggers.
       // Use consented:true so we hit PR-5's timing gate, not PR-1's 409.
@@ -483,10 +489,7 @@ describe('Study API', () => {
     });
 
     it('accepts /consent when called > CONSENT_MIN_SECONDS after /start', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.161');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // Backdate created_at so the elapsed-time check passes without sleeping.
       await db.query(
@@ -502,10 +505,7 @@ describe('Study API', () => {
     });
 
     it('does not re-enforce the gate on a second /consent call (demographics resubmit)', async () => {
-      const start = await request(app)
-        .post('/api/study/start')
-        .set('X-Forwarded-For', '10.99.0.162');
-      const code = start.body.participant_code;
+      const code = await insertUnconsented();
 
       // First consent call after the gate has passed.
       await db.query(
@@ -586,7 +586,7 @@ describe('Study API', () => {
     it('includes seeded participant data in the CSV body', async () => {
       // Seed a participant with a known payload, then verify the export contains it.
       const startRes = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.1.100');
       expect(startRes.status).toBe(201);
       const code = startRes.body.participant_code;
@@ -613,7 +613,7 @@ describe('Study API', () => {
           .get('/api/study/export/treasure_hunt')
           .set('Authorization', `Bearer ${adminToken}`),
         request(app)
-          .post('/api/study/start')
+          .post('/api/study/start').send(consented())
           .set('X-Forwarded-For', '10.99.1.101'),
       ]);
       expect(exportRes.status).toBe(200);
@@ -671,7 +671,7 @@ describe('Study API', () => {
 
     beforeAll(async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.1');
       detailCode = start.body.participant_code;
       // Backdate created_at past the CONSENT_MIN_SECONDS server-side gate.
@@ -722,7 +722,7 @@ describe('Study API', () => {
   describe('CSV formula injection defence', () => {
     it('escapes payload values starting with =, +, -, or @ so Excel does not execute them', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.55');
       const code = start.body.participant_code;
 
@@ -766,7 +766,7 @@ describe('Study API', () => {
   describe('Idempotent /save', () => {
     it('a second /save for the same participant updates the existing row instead of creating a duplicate', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.66');
       const code = start.body.participant_code;
 
@@ -802,7 +802,7 @@ describe('Study API', () => {
     it('rejects with 429 once an assignment has 200 snapshot rows, and concurrent calls cannot push it past', async () => {
       // Seed a participant with a distinct IP to avoid the dedup window.
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.2.50');
       expect(start.status).toBe(201);
       const code = start.body.participant_code;
@@ -883,7 +883,7 @@ describe('Study API', () => {
     // doesn't reject the start.
     async function seedParticipant({ ip, completed }) {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', ip);
       expect(start.status).toBe(201);
       const code = start.body.participant_code;
@@ -1028,7 +1028,7 @@ describe('Study API', () => {
     it('does not block a second session from the same IP after a completed one', async () => {
       const TEST_IP = '10.99.0.42';
       const start1 = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', TEST_IP)
         .set('User-Agent', 'uvrl-test-agent/1.0');
       expect(start1.status).toBe(201);
@@ -1051,7 +1051,7 @@ describe('Study API', () => {
       expect(finish.status).toBe(200);
 
       const start2 = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', TEST_IP)
         .set('User-Agent', 'uvrl-test-agent/1.0');
       expect(start2.status).toBe(201);
@@ -1060,7 +1060,7 @@ describe('Study API', () => {
 
     it('does not write ip_hash or user_agent on /start', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.99')
         .set('User-Agent', 'uvrl-test-agent/1.0');
       expect(start.status).toBe(201);
@@ -1075,7 +1075,7 @@ describe('Study API', () => {
 
     it('admin participant detail no longer returns ip_hash or user_agent', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.98');
       const res = await request(app)
         .get(`/api/study/participants/${start.body.participant_code}`)
@@ -1088,7 +1088,7 @@ describe('Study API', () => {
   describe('Idempotent /finish', () => {
     it('a second /finish for the same participant returns already_completed: true and does not change completed_at', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.77');
       const code = start.body.participant_code;
 
@@ -1135,7 +1135,7 @@ describe('Study API', () => {
 
     it('two concurrent /finish calls do not both report first-completion', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.78');
       const code = start.body.participant_code;
 
@@ -1288,7 +1288,7 @@ describe('Study API', () => {
       const before = await countParticipants();
 
       const res = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.111');
       expect(res.status).toBe(410);
       expect(res.body.error.message).toMatch(/no longer recruiting/i);
@@ -1313,7 +1313,7 @@ describe('Study API', () => {
   describe('Stronger participant_code entropy', () => {
     it('participant_code random suffix is at least 24 hex chars (12 bytes)', async () => {
       const res = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.222');
       expect(res.status).toBe(201);
       const code = res.body.participant_code;
@@ -1377,12 +1377,12 @@ describe('Study API', () => {
       const ips = ['10.99.0.301', '10.99.0.302', '10.99.0.303'];
 
       const start1 = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', ips[0]);
       expect(start1.status).toBe(201);
 
       const start2 = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', ips[1]);
       expect(start2.status).toBe(201);
       // Backdate created_at past PR-5's CONSENT_MIN_SECONDS gate, and send
@@ -1399,7 +1399,7 @@ describe('Study API', () => {
         .send({ participant_code: start2.body.participant_code, payload: { total_coins: 5 } });
 
       const start3 = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', ips[2]);
       expect(start3.status).toBe(201);
       await db.query(
@@ -1528,7 +1528,7 @@ describe('Study API', () => {
 
     it('serves 429 + records a payload_too_big hit when /save payload exceeds 64KB', async () => {
       const start = await request(app)
-        .post('/api/study/start')
+        .post('/api/study/start').send(consented())
         .set('X-Forwarded-For', '10.99.0.501');
       expect(start.status).toBe(201);
       const code = start.body.participant_code;

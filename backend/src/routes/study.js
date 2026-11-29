@@ -7,7 +7,8 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { createLimiter } = require('../middleware/rateLimiter');
 const { getStudyConfig } = require('../research-studies');
 const { buildCompletionUrl, formatDollars } = require('../research-studies/payment');
-const { CONSENT_MIN_SECONDS } = require('../research-studies/study-constants');
+const { CONSENT_MIN_SECONDS, CONSENT_TICKET_MAX_SECONDS } = require('../research-studies/study-constants');
+const { makeConsentTicket, readConsentTicket } = require('../services/consentTicket');
 const { recordLimitHit, getLimitHits } = require('../services/studyMetrics');
 
 const router = express.Router();
@@ -157,7 +158,54 @@ async function pickBalancedExperimentTx(client, studyId, studyConfig) {
   return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
-// Start a study session: assign experiment + condition, create participant row.
+function unavailableStudyResponse(res, requestedSlug, resolved) {
+  if (!resolved) {
+    return res.status(404).json({
+      error: { message: requestedSlug
+        ? `Study "${requestedSlug}" not found.`
+        : 'No active study available right now. Please check back later.'
+      }
+    });
+  }
+  if (resolved.dbRow.status !== 'active') {
+    return res.status(403).json({
+      error: { message: 'This study is not currently recruiting participants.' }
+    });
+  }
+  return null;
+}
+
+// Landing page "Begin Study". Writes NOTHING to the database (PD IRB revision
+// 2026-11-28: no data before consent). Returns the study's title for the
+// consent screen and a signed consent ticket that POST /start requires.
+router.get('/begin', startLimiter, async (req, res, next) => {
+  try {
+    const requestedSlug = (req.query.slug || '').trim() || null;
+    const resolved = await resolveStudy(requestedSlug);
+    const unavailable = unavailableStudyResponse(res, requestedSlug, resolved);
+    if (unavailable) return unavailable;
+    const { dbRow: study, config: studyConfig } = resolved;
+    // Read-only quota peek so a full study says so before the consent form.
+    // /start re-checks under the advisory lock.
+    if (!await pickBalancedExperimentTx(db, study.id, studyConfig)) {
+      return res.status(410).json({
+        error: { message: 'This study is no longer recruiting participants.' }
+      });
+    }
+    res.json({
+      study_slug: study.slug,
+      study_title: study.title,
+      consent_ticket: makeConsentTicket(study.slug),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Start a study session at the moment of consent: assign experiment +
+// condition, create the participant row with consent_given_at stamped, and
+// store the platform ID. Requires `consented: true` and the consent ticket
+// from GET /begin, so no row exists for anyone who has not agreed.
 // Atomic under load via pg_advisory_xact_lock.
 // No IP address, IP hash, or user agent is stored and there is no same-IP
 // repeat block: per the 2026-10-05 IRB decisions, repeat participation is
@@ -169,19 +217,22 @@ router.post('/start', startLimiter, async (req, res, next) => {
     const requestedSlug = (req.query.slug || req.body?.slug || '').trim() || null;
     const platformInfo = parsePlatformInfo(req.body?.platform);
     const resolved = await resolveStudy(requestedSlug);
-    if (!resolved) {
-      return res.status(404).json({
-        error: { message: requestedSlug
-          ? `Study "${requestedSlug}" not found.`
-          : 'No active study available right now. Please check back later.'
-        }
+    const unavailable = unavailableStudyResponse(res, requestedSlug, resolved);
+    if (unavailable) return unavailable;
+    const { dbRow: study, config: studyConfig } = resolved;
+
+    if (req.body?.consented !== true) {
+      return res.status(400).json({ error: { message: 'Consent is required to start the study' } });
+    }
+    const ticket = readConsentTicket(req.body?.consent_ticket, study.slug);
+    if (!ticket.ok || ticket.ageSeconds > CONSENT_TICKET_MAX_SECONDS) {
+      return res.status(400).json({
+        error: { message: 'Your session expired. Please reload the study link and try again.' }
       });
     }
-    const { dbRow: study, config: studyConfig } = resolved;
-    if (study.status !== 'active') {
-      return res.status(403).json({
-        error: { message: 'This study is not currently recruiting participants.' }
-      });
+    // Server-side mirror of the client-side read-time gate in Consent.jsx.
+    if (ticket.ageSeconds < CONSENT_MIN_SECONDS) {
+      return res.status(403).json({ error: { message: 'Consent submitted too quickly' } });
     }
 
     await client.query('BEGIN');
@@ -206,8 +257,8 @@ router.post('/start', startLimiter, async (req, res, next) => {
     const code = generateParticipantCode(studyConfig, experiment);
 
     const participant = await client.query(
-      `INSERT INTO study_participants (participant_code, study_id)
-       VALUES ($1, $2) RETURNING id, participant_code`,
+      `INSERT INTO study_participants (participant_code, study_id, consent_given_at)
+       VALUES ($1, $2, CURRENT_TIMESTAMP) RETURNING id, participant_code, consent_given_at`,
       [code, study.id]
     );
     const assignment = await client.query(
@@ -235,6 +286,7 @@ router.post('/start', startLimiter, async (req, res, next) => {
       experiment: assignment.rows[0].experiment,
       condition: assignment.rows[0].condition,
       platform: platformInfo?.platform ?? null,
+      consent_given_at: participant.rows[0].consent_given_at,
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1302,7 +1354,8 @@ router.get('/:slug/payments/approvals.csv', authenticate, requireRole('admin'), 
 });
 
 // Delete platform-ID rows for sessions completed more than `days` days ago
-// (default 14, minimum 8). Manual only; run after payments are approved.
+// (default 14, minimum 8). Manual extra; studies with data_retention_days are
+// also purged automatically every hour (services/studyRetention.js).
 router.post('/platform-ids/purge', authenticate, requireRole('admin'), [
   body('days').optional().isInt({ min: PURGE_MIN_DAYS, max: 3650 }).toInt(),
 ], async (req, res, next) => {

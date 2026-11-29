@@ -23,8 +23,12 @@ const initialState = {
   finishError: null,
   completedAt: null,
   // Recruitment platform name ('prolific' | 'qualtrics' | null). The platform
-  // ID itself is never kept client-side; the server stores it separately.
+  // ID itself is never persisted client-side; the server stores it separately.
   platform: null,
+  // Held in memory only between Landing and the consent click, then sent to
+  // /start. Neither is persisted (see partialize).
+  pendingPlatform: null,
+  consentTicket: null,
   // From /finish: { platform, code, redirect_url } when the session came from
   // a platform and the study has a completion code; else null.
   completion: null,
@@ -39,17 +43,16 @@ export const useStudyStore = create(
 
       setStep: (step) => set({ step }),
 
+      // Landing "Begin Study": nothing is saved server-side yet.
       start: async (slug = null, platformInfo = null) => {
         set({ loading: true, error: null })
         try {
-          const { data } = await studyApi.start(slug, platformInfo)
+          const { data } = await studyApi.begin(slug)
           set({
-            platform: data.platform || null,
-            participant_code: data.participant_code,
             study_slug: data.study_slug || null,
             study_title: data.study_title || null,
-            experiment: data.experiment,
-            condition: data.condition,
+            consentTicket: data.consent_ticket,
+            pendingPlatform: platformInfo,
             step: 'consent',
             loading: false,
           })
@@ -61,21 +64,30 @@ export const useStudyStore = create(
         }
       },
 
-      // Initial consent submit from the Consent screen. The `consented: true`
-      // flag is what tells the backend to stamp consent_given_at — without it
-      // the backend will refuse to stamp consent on a demographics-only call,
-      // which is what closes the bot-can-skip-consent half of the
-      // quota-poisoning chain.
+      // "I agree" on the Consent screen. This is the first server write: the
+      // backend assigns the condition, stamps consent_given_at, and stores the
+      // platform ID in one transaction.
       submitConsent: async () => {
-        const { participant_code, experiment } = get()
-        if (!participant_code) {
+        const { study_slug, consentTicket, pendingPlatform } = get()
+        if (!consentTicket) {
           set({ error: 'No active session. Please refresh and try again.' })
           return false
         }
         set({ loading: true, error: null })
         try {
-          await studyApi.consent(participant_code, { consented: true, demographics: null })
-          set({ step: nextStepAfter('consent', experiment), loading: false })
+          const { data } = await studyApi.start(study_slug, consentTicket, pendingPlatform)
+          set({
+            platform: data.platform || null,
+            participant_code: data.participant_code,
+            study_slug: data.study_slug || study_slug,
+            study_title: data.study_title || get().study_title,
+            experiment: data.experiment,
+            condition: data.condition,
+            consentTicket: null,
+            pendingPlatform: null,
+            step: nextStepAfter('consent', data.experiment),
+            loading: false,
+          })
           return true
         } catch (err) {
           set({
@@ -184,7 +196,10 @@ export const useStudyStore = create(
       // safe to keep across sessions.
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
-        step: state.step,
+        // Before consent there is no session to resume (and the ticket and
+        // platform ID are memory-only), so a reload goes back to Landing,
+        // which re-reads the platform ID from the study link.
+        step: state.participant_code ? state.step : 'landing',
         participant_code: state.participant_code,
         study_slug: state.study_slug,
         study_title: state.study_title,

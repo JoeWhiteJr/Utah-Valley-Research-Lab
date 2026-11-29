@@ -553,12 +553,20 @@ export const resourcesApi = {
 // Research study (effort-justification games at /study)
 export const studyApi = {
   // slug is optional; when null the backend uses the most recently created active study.
-  // Body MUST be {} (not null) — express body-parser runs in strict mode and rejects
-  // bare JSON `null` with a 400, surfacing as a generic "Internal server error" to participants.
+  // Landing "Begin Study": writes nothing server-side, returns the study title
+  // and the consent ticket that start() needs.
+  begin: (slug = null) =>
+    api.get('/study/begin', { params: slug ? { slug } : undefined }),
+  // Called when the participant agrees on the consent screen; nothing is saved
+  // before this (PD IRB revision 2026-11-28).
   // `platform` = { platform, pid, study_id, session_id } from the Prolific /
   // Qualtrics link (see pages/study/platformParams.js), or null for testers.
-  start: (slug = null, platform = null) =>
-    api.post('/study/start', platform ? { platform } : {}, { params: slug ? { slug } : undefined }),
+  start: (slug, consentTicket, platform = null) =>
+    api.post(
+      '/study/start',
+      { consented: true, consent_ticket: consentTicket, ...(platform ? { platform } : {}) },
+      { params: slug ? { slug } : undefined },
+    ),
   // PD: base + bonus + total computed server-side from the saved rounds.
   paymentSummary: (participant_code) =>
     api.post('/study/payment-summary', { participant_code }),

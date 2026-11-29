@@ -37,6 +37,7 @@ const recommendationRoutes = require('./routes/recommendations');
 const vvcRoutes = require('./routes/vvc');
 const labDashboardRoutes = require('./routes/labDashboard');
 const studyRoutes = require('./routes/study');
+const { startRetentionSchedule } = require('./services/studyRetention');
 const { publicRouter: siteContentPublicRoutes, adminRouter: siteContentAdminRoutes } = require('./routes/siteContent');
 const { createLimiter } = require('./middleware/rateLimiter');
 
@@ -241,6 +242,9 @@ if (process.env.NODE_ENV !== 'test') {
     logger.info({ port: PORT }, 'Stats Lab API running');
     logger.info('Socket.io ready');
   });
+  // Hourly automatic deletion of expired platform IDs and unfinished study
+  // sessions (services/studyRetention.js).
+  startRetentionSchedule();
 }
 
 module.exports = { app, server };

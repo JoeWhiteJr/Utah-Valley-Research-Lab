@@ -17,9 +17,10 @@ vi.mock('../../../services/api', () => ({
 function resetStore(patch = {}) {
   useStudyStore.setState({
     step: 'consent',
-    participant_code: 'TH_test',
-    experiment: 'treasure_hunt',
-    condition: 'BASELINE',
+    participant_code: null,
+    study_slug: 'effort-justification',
+    experiment: null,
+    condition: null,
     loading: false,
     error: null,
     submitConsent: vi.fn(),
@@ -98,7 +99,7 @@ describe('StudyConsent IRB text per study', () => {
   })
 
   it('PD consent: PD draft with $6.00 base + bonus, continuing-is-consent statement', () => {
-    resetStore({ experiment: 'iterated_pd', condition: 'Low 100% Cooperate' })
+    resetStore({ study_slug: 'prisoners-dilemma' })
     render(<StudyConsent />)
     expect(screen.getAllByText('Decision-Making in Repeated Business Interactions').length).toBeGreaterThan(0)
     expect(screen.getByText(/\$6\.00, the same for everyone/)).toBeInTheDocument()

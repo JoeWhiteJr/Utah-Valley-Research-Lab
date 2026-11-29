@@ -16,6 +16,14 @@ export function isPdExperiment(experiment) {
   return experiment === PD_EXPERIMENT
 }
 
+// The consent screen comes before assignment (nothing is saved until consent),
+// so it picks its text by study slug. EJ experiments share one consent.
+export const PD_STUDY_SLUG = 'prisoners-dilemma'
+
+export function consentExperimentFor(studySlug) {
+  return studySlug === PD_STUDY_SLUG ? PD_EXPERIMENT : null
+}
+
 // Order of the post-consent steps. EJ asks the background questions after the
 // task (per the EJ consent draft). PD asks them BEFORE the game (per the PD
 // consent draft), so under-18 participants are screened out by the age check

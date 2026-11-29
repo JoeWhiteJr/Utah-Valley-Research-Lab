@@ -165,6 +165,11 @@ module.exports = {
     base_cents: BASE_PAYMENT_CENTS,
     computeBonusCents,
   },
+  // Days after the session that the website automatically deletes this
+  // study's platform IDs, and the partial records of sessions that never
+  // finished (services/studyRetention.js). Matches the PD IRB revision
+  // (2026-11-28). Studies without it are left to the manual purge.
+  data_retention_days: 30,
   experiments: {
     iterated_pd: {
       prefix: 'PD',

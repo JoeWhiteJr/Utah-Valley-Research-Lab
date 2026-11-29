@@ -4,6 +4,7 @@ import { studyApi } from '../../services/api'
 
 vi.mock('../../services/api', () => ({
   studyApi: {
+    begin: vi.fn(),
     start: vi.fn(),
     consent: vi.fn(),
     save: vi.fn(),
@@ -14,13 +15,24 @@ vi.mock('../../services/api', () => ({
   },
 }))
 
+// localStorage is a vi.fn() mock (tests/setup.js); read what persist last wrote.
+function lastPersisted() {
+  const calls = localStorage.setItem.mock.calls.filter(([key]) => key === 'uvrl-study-session')
+  return calls.length ? calls[calls.length - 1][1] : ''
+}
+
 describe('studyStore', () => {
   beforeEach(() => {
     useStudyStore.setState({
       step: 'landing',
       participant_code: null,
+      study_slug: null,
+      study_title: null,
       experiment: null,
       condition: null,
+      consentTicket: null,
+      pendingPlatform: null,
+      platform: null,
       loading: false,
       error: null,
       finishStatus: 'idle',
@@ -36,38 +48,34 @@ describe('studyStore', () => {
     expect(useStudyStore.getState().step).toBe('landing')
   })
 
-  it('start() advances to consent and stores assignment + study metadata', async () => {
-    studyApi.start.mockResolvedValue({
+  it('start() shows consent without creating a session (nothing saved before consent)', async () => {
+    studyApi.begin.mockResolvedValue({
       data: {
-        participant_code: 'TH_123_abcd',
         study_slug: 'effort-justification',
         study_title: 'Effort Justification & Behavioral Persistence',
-        experiment: 'treasure_hunt',
-        condition: 'BASELINE',
+        consent_ticket: 'T1',
       },
     })
     await useStudyStore.getState().start()
     const s = useStudyStore.getState()
-    expect(studyApi.start).toHaveBeenCalledWith(null, null)
-    expect(s.participant_code).toBe('TH_123_abcd')
+    expect(studyApi.begin).toHaveBeenCalledWith(null)
+    expect(studyApi.start).not.toHaveBeenCalled()
+    expect(s.participant_code).toBeNull()
     expect(s.study_slug).toBe('effort-justification')
     expect(s.study_title).toBe('Effort Justification & Behavioral Persistence')
-    expect(s.experiment).toBe('treasure_hunt')
-    expect(s.condition).toBe('BASELINE')
+    expect(s.consentTicket).toBe('T1')
     expect(s.step).toBe('consent')
     expect(s.loading).toBe(false)
   })
 
   it('start(slug) forwards the slug to the API', async () => {
-    studyApi.start.mockResolvedValue({
-      data: { participant_code: 'X', experiment: 'e', condition: 'c', study_slug: 'foo' },
-    })
+    studyApi.begin.mockResolvedValue({ data: { study_slug: 'foo', consent_ticket: 'T' } })
     await useStudyStore.getState().start('foo')
-    expect(studyApi.start).toHaveBeenCalledWith('foo', null)
+    expect(studyApi.begin).toHaveBeenCalledWith('foo')
   })
 
   it('start() captures error message and stays on landing', async () => {
-    studyApi.start.mockRejectedValue({
+    studyApi.begin.mockRejectedValue({
       response: { data: { error: { message: 'rate limited' } } },
     })
     await useStudyStore.getState().start()
@@ -77,22 +85,33 @@ describe('studyStore', () => {
     expect(s.participant_code).toBeNull()
   })
 
-  it('submitConsent() requires an active participant_code', async () => {
+  it('submitConsent() requires a consent ticket from start()', async () => {
     const ok = await useStudyStore.getState().submitConsent()
     expect(ok).toBe(false)
     expect(useStudyStore.getState().error).toMatch(/no active session/i)
-    expect(studyApi.consent).not.toHaveBeenCalled()
+    expect(studyApi.start).not.toHaveBeenCalled()
   })
 
-  it('submitConsent() POSTs consented:true and advances to game', async () => {
-    useStudyStore.setState({ participant_code: 'TH_x', step: 'consent' })
-    studyApi.consent.mockResolvedValue({ data: { ok: true } })
+  it('submitConsent() creates the session via /start and advances to game', async () => {
+    useStudyStore.setState({ study_slug: 'effort-justification', consentTicket: 'T1', step: 'consent' })
+    studyApi.start.mockResolvedValue({
+      data: { participant_code: 'TH_x', study_slug: 'effort-justification', experiment: 'treasure_hunt', condition: 'BASELINE' },
+    })
     const ok = await useStudyStore.getState().submitConsent()
     expect(ok).toBe(true)
-    // Must send consented:true so the backend stamps consent_given_at —
-    // without it the /finish gate (fix/study-finish-quota-poison) would 403.
-    expect(studyApi.consent).toHaveBeenCalledWith('TH_x', { consented: true, demographics: null })
-    expect(useStudyStore.getState().step).toBe('game')
+    expect(studyApi.start).toHaveBeenCalledWith('effort-justification', 'T1', null)
+    const s = useStudyStore.getState()
+    expect(s.participant_code).toBe('TH_x')
+    expect(s.experiment).toBe('treasure_hunt')
+    expect(s.consentTicket).toBeNull()
+    expect(s.step).toBe('game')
+  })
+
+  it('a reload before consent goes back to landing (nothing to resume)', () => {
+    useStudyStore.setState({ study_slug: 'prisoners-dilemma', consentTicket: 'T1', step: 'consent' })
+    const saved = JSON.parse(lastPersisted())
+    expect(saved.state.step).toBe('landing')
+    expect(saved.state.consentTicket).toBeUndefined()
   })
 
   it('submitDemographics() POSTs demographics-only (no consented flag) and advances to debrief', async () => {
@@ -125,7 +144,8 @@ describe('studyStore', () => {
   })
 
   it('PD (iterated_pd) asks demographics BEFORE the game: consent -> demographics -> game -> debrief', async () => {
-    useStudyStore.setState({ participant_code: 'PD_x', experiment: 'iterated_pd', step: 'consent' })
+    useStudyStore.setState({ study_slug: 'prisoners-dilemma', consentTicket: 'T', step: 'consent' })
+    studyApi.start.mockResolvedValue({ data: { participant_code: 'PD_x', experiment: 'iterated_pd', condition: 'c' } })
     studyApi.consent.mockResolvedValue({ data: { ok: true } })
     await useStudyStore.getState().submitConsent()
     expect(useStudyStore.getState().step).toBe('demographics')
@@ -137,13 +157,17 @@ describe('studyStore', () => {
     expect(useStudyStore.getState().step).toBe('debrief')
   })
 
-  it('start() sends platform info and keeps only the platform name client-side', async () => {
+  it('platform ID is held in memory until consent, sent to /start, then dropped', async () => {
+    studyApi.begin.mockResolvedValue({ data: { study_slug: 'prisoners-dilemma', consent_ticket: 'T' } })
     studyApi.start.mockResolvedValue({
       data: { participant_code: 'PD_p', experiment: 'iterated_pd', condition: 'Low 100% Cooperate', platform: 'prolific' },
     })
     const info = { platform: 'prolific', pid: 'PID123', study_id: null, session_id: null }
     await useStudyStore.getState().start('prisoners-dilemma', info)
-    expect(studyApi.start).toHaveBeenCalledWith('prisoners-dilemma', info)
+    expect(lastPersisted()).toContain('prisoners-dilemma')
+    expect(lastPersisted()).not.toContain('PID123')
+    await useStudyStore.getState().submitConsent()
+    expect(studyApi.start).toHaveBeenCalledWith('prisoners-dilemma', 'T', info)
     expect(useStudyStore.getState().platform).toBe('prolific')
     expect(JSON.stringify(useStudyStore.getState())).not.toContain('PID123')
   })
